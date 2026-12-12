@@ -45,6 +45,7 @@ checkpoints/
 checkpoint-*/
 *.jsonl
 *.parquet
+*.zip
 *.safetensors
 *.gguf
 *.pt
