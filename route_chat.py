@@ -1,4 +1,4 @@
-"""이 PC의 브라우저에만 최단거리 도구 인자를 반환하는 로컬 추론기."""
+"""이 PC에 최단거리와 필지 분석 조건만 반환하는 로컬 추론기."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import csv
 import json
@@ -51,6 +51,37 @@ def validate_result(question, result):
     return args
 
 
+def validate_spatial(question, result):
+    """모델 출력은 도구를 실행하지 않고 화면의 재검증에 쓸 조건만 돌려준다."""
+    if not isinstance(result, dict) or set(result) != {"tool", "arguments"} or result["tool"] != "parcels":
+        raise ValueError
+    args = result["arguments"]
+    if not isinstance(args, dict) or args.get("metric") not in ("sum", "count", "mean", "max"):
+        raise ValueError
+    required = {"scope", "metric"}
+    scope = args.get("scope")
+    if scope in ("place", "center", "previous"):
+        required.update(("radius", "relation"))
+        if type(args.get("radius")) is not int or not 10 <= args["radius"] <= 50000:
+            raise ValueError
+        if args.get("relation") not in ("intersect", "within"):
+            raise ValueError
+        if scope == "place":
+            required.add("place")
+            place = args.get("place")
+            if not isinstance(place, str) or not re.fullmatch(r"[가-힣][가-힣0-9 ]{1,49}", place) or place not in question:
+                raise ValueError
+    elif scope not in ("all", "screen"):
+        raise ValueError
+    limits = set(args) - required
+    if not required <= set(args) or limits not in (set(), {"min"}, {"max"}):
+        raise ValueError
+    for key in limits:
+        if type(args[key]) not in (int, float) or not 0 < args[key] <= 1e12:
+            raise ValueError
+    return args
+
+
 def load_inference():
     if os.environ.get("HF_HOME") != str(ROOT / "cache"):
         raise SystemExit("scripts/init-data.ps1을 먼저 실행하세요.")
@@ -67,7 +98,7 @@ def load_inference():
     model.generation_config.max_length = None
 
     @torch.inference_mode()
-    def infer(question):
+    def infer(question, spatial=False):
         messages = [dict(role="system", content=SYSTEM), dict(role="user", content=question)]
         data = tokenizer(prompt(tokenizer, messages), return_tensors="pt", add_special_tokens=False).to(model.device)
         n = data["input_ids"].shape[1]
@@ -75,7 +106,8 @@ def load_inference():
             raise ValueError
         result = model.generate(**data, do_sample=False, max_new_tokens=112, pad_token_id=tokenizer.pad_token_id)
         answer = tokenizer.decode(result[0, n:], skip_special_tokens=True)
-        return validate_result(question, json.loads(answer))
+        check = validate_spatial if spatial else validate_result
+        return check(question, json.loads(answer))
     return infer
 
 
@@ -88,7 +120,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def accept_origin(self):
-        if self.path not in {"/route-intent", "/road-network", "/ktdb-info", "/ktdb-route", "/road-context"} or not allowed(self.headers.get("Host"), self.headers.get("Origin")):
+        if self.path not in {"/route-intent", "/spatial-intent", "/road-network", "/ktdb-info", "/ktdb-route", "/road-context"} or not allowed(self.headers.get("Host"), self.headers.get("Origin")):
             self.send_error(403)
             return False
         return True
@@ -156,8 +188,8 @@ class Handler(BaseHTTPRequestHandler):
         if not BUSY.acquire(blocking=False):
             return self.respond(429)
         try:
-            pair = self.server.infer(question)
-        except ValueError:
+            pair = self.server.infer(question, spatial=True) if self.path == "/spatial-intent" else self.server.infer(question)
+        except (ValueError, RecursionError):
             return self.respond(422)
         except RuntimeError:
             return self.respond(503)
@@ -175,5 +207,5 @@ if __name__ == "__main__":
     with ThreadingHTTPServer((HOST, PORT), Handler) as service:
         service.ktdb = KTDBChat.load(national=KTDB_NETWORK.is_file())
         service.infer = load_inference()
-        print(f"최단거리 챗봇 {TAG} 준비 완료 {HOST}:{PORT}", flush=True)
+        print(f"최단거리·필지 분석 챗봇 {TAG} 준비 완료 {HOST}:{PORT}", flush=True)
         service.serve_forever()
