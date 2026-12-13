@@ -40,3 +40,18 @@ class IntentTest(unittest.TestCase):
                     c.close()
             finally:
                 server.shutdown()
+
+class VersionTest(unittest.TestCase):
+    def test_separate_adapters(self):
+        from unittest.mock import Mock
+        from route_chat import choose_adapter, TAG, SPATIAL_TAG
+        self.assertEqual((TAG, SPATIAL_TAG), ("v0.4.1", "v0.5.0"))
+        model = Mock(peft_config={"default": object()})
+        with self.assertRaises(ValueError):
+            choose_adapter(model, True)
+        model.set_adapter.assert_not_called()
+        model.peft_config["spatial"] = object()
+        choose_adapter(model, True)
+        model.set_adapter.assert_called_once_with("spatial")
+        choose_adapter(model, False)
+        model.set_adapter.assert_called_with("default")

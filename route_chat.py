@@ -15,6 +15,7 @@ from train_lora import load_model, model_output, prompt
 
 HOST, PORT = "127.0.0.1", 18762
 TAG = "v0.4.1"
+SPATIAL_TAG = "v0.5.0"
 ORIGINS = {"https://geo-workbench-33r.pages.dev", "http://127.0.0.1:5179"}
 BUSY = Lock()
 
@@ -82,6 +83,14 @@ def validate_spatial(question, result):
     return args
 
 
+def choose_adapter(model, spatial):
+    # 호출자는 추론이 끝날 때까지 BUSY 잠금을 유지한다. 필지 모델이 없으면 경로로 대체하지 않는다.
+    name = "spatial" if spatial else "default"
+    if name not in model.peft_config:
+        raise ValueError
+    model.set_adapter(name)
+
+
 def load_inference():
     if os.environ.get("HF_HOME") != str(ROOT / "cache"):
         raise SystemExit("scripts/init-data.ps1을 먼저 실행하세요.")
@@ -93,12 +102,19 @@ def load_inference():
     from peft import PeftModel
     base, tokenizer = load_model("peft")
     model = PeftModel.from_pretrained(base, str(adapter), local_files_only=True)
+    extra = model_output(SPATIAL_TAG) / "adapter"
+    weights = extra / "adapter_model.safetensors"
+    if weights.is_file():
+        if weights.resolve() != weights:
+            raise SystemExit("필지 모델 경로를 확인하세요.")
+        model.load_adapter(str(extra), "spatial", local_files_only=True, is_trainable=False)
     model.eval()
     model.config.use_cache = True
     model.generation_config.max_length = None
 
     @torch.inference_mode()
     def infer(question, spatial=False):
+        choose_adapter(model, spatial)
         messages = [dict(role="system", content=SYSTEM), dict(role="user", content=question)]
         data = tokenizer(prompt(tokenizer, messages), return_tensors="pt", add_special_tokens=False).to(model.device)
         n = data["input_ids"].shape[1]
@@ -207,5 +223,5 @@ if __name__ == "__main__":
     with ThreadingHTTPServer((HOST, PORT), Handler) as service:
         service.ktdb = KTDBChat.load(national=KTDB_NETWORK.is_file())
         service.infer = load_inference()
-        print(f"최단거리·필지 분석 챗봇 {TAG} 준비 완료 {HOST}:{PORT}", flush=True)
+        print(f"최단거리 {TAG} · 필지 분석 옵션 {SPATIAL_TAG} 준비 완료 {HOST}:{PORT}", flush=True)
         service.serve_forever()
