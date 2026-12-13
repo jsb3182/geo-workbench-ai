@@ -133,3 +133,34 @@ $py='.\build\cuda\Scripts\python.exe'
 ```
 
 이번 실행에 [국가교통DB(KTDB) 신청 자료](https://ktdb.go.kr/www/contents.do?key=202)는 포함되지 않았다. 학습이 허용된 KTDB 도로망을 확보했을 때는 I와 J 열이 있는 UTF-8 CSV로 `road_pairs.py --ktdb <링크CSV경로>`를 실행하고 두 명령에서 `--road-pairs ktdb`와 새 태그를 사용한다. 기존 표본은 덮어쓰지 않는다. 사용 허가와 버전에 맞게 별도로 관리한다.
+
+## KTDB 전용 지역 질문 학습 v0.4.0
+
+2026년 12월 13일에 한국교통연구원 국가교통DB [교통분석용 네트워크 구축 보고서, 표 6-4와 6-5](https://www.ktdb.go.kr/DATA/pblcte/20261020050440656.pdf#page=188)를 사용했다. 기준연도는 2024년이다. 연도별 표시 거리 차이와 증가율, 도와 군 표기의 일관성을 확인해 표의 40개 구간 중 5개를 제외했다. [추출 코드](ktdb_report.py)가 원본 해시와 표 위치를 검사한다. 원문과 좌표를 Git에 올리지 않는다.
+
+- 같은 두 지역을 왕복하는 질문은 한쪽 분할에만 둔다. 29개 방향 구간에서 학습 174문항, 나머지 6개에서 독립 평가 12문항을 생성했다.
+- Qwen3 4B를 합성 GIS 800문항, 합성 경로 480문항과 함께 1,454문항으로 1회 학습했다. ITS 및 AI Hub 원문은 포함하지 않았다. 182단계, 76.18초, 평균 손실 0.1571, 최대 GPU 6,097 MiB였다.
+- 평가에서 KTDB 질문의 도구와 인자가 모두 일치한 경우는 기본 모델 0/12, 학습 모델 11/12였다. 한 문항에서 시·도가 생략되었지만 고유한 지명으로 복원되어 실제 API의 방향과 거리 일치는 12/12였다. 합성 경로는 거절 문항 포함 60/60, 기본 GIS 문항은 197/200이었다. 소규모 결과이므로 실제 서비스 전체의 정확도로 해석할 수 없다.
+- 이 버전의 학습 대상은 지역명과 방향 추출이다. [조회 코드](ktdb_chat.py)가 표에 수록된 방향의 2023년과 2024년 값을 확인한다. 지역 간 보고서 수치로 개별 도로의 길이나 현재 경로를 추정하지 않는다.
+- 웹에서 **AI 브리핑 → 최단거리 챗봇 → 질문 해석 방식 → KTDB 챗봇**을 선택한다. [KTDB 지역 목록](ktdb_report.py)에 없는 구간은 조회 불가로 표시한다. 같은 도시 내에 이름이 중복되면 시·도까지 입력한다.
+
+### 실행한 명령
+
+기존 환경 설정에 아래를 더한다. 현재 PC에서는 모델 파일을 다시 만들 필요 없이 `.\scripts\start-route-chat.ps1`로 실행할 수 있다. 학습 코드는 기존 출력을 덮어쓰지 않으므로 새로 실행할 때는 새 태그를 지정한다.
+
+```powershell
+.\scripts\init-data.ps1
+$py='.\build\cuda\Scripts\python.exe'
+$env:PYTHONUTF8='1'
+$env:PYTHONPATH="$PWD;$PWD\build\pdf-tools"
+$env:UNSLOTH_COMPILE_DISABLE='1'
+$env:CUDA_VISIBLE_DEVICES='0'
+.\.venv\Scripts\uv.exe pip install --python $py --target .\build\pdf-tools pdfplumber==0.11.11
+& $py -X utf8 ktdb_report.py
+& $py -X utf8 train_lora.py --routes --ktdb report --tag v0.4.0 --engine unsloth --epochs 1 --batch 4
+& $py -X utf8 eval_tool_calling.py --routes --ktdb report --tag v0.4.0 --batch 16
+```
+
+### 전국 지역간 도로망
+
+[KTDB 신청 자료](https://www.ktdb.go.kr/www/contents.do?key=202)의 전국 지역간 도로 네트워크는 별도로 처리한다. [ktdb.py](ktdb.py)의 `--archive`로 신청 ZIP 안의 항목을 확인하고 `--member`에 2024년 기준 EMME 파일 경로를 지정한다. 장래 계획망과 혼합하지 않는다. 방향별 자동차 링크를 읽고 센트로이드 연결 및 도보 전용 링크를 제외한다. 같은 방향의 병렬 링크는 최단 길이로 통합한다. 좌표를 제거한 그래프와 학습·평가 경로를 E 드라이브의 JSONL에 기록한다. 독립 검증은 NetworkX를 사용한다. 학습과 평가에서 `--ktdb national`을 지정하면 통행거리 표에 추가로 다중 링크 최단경로 질문을 사용한다.

@@ -62,7 +62,10 @@ def main():
     parser.add_argument("--suite", action="store_true", help="기본 평가, 변형 질의와 독립 평가를 연속 실행")
     parser.add_argument("--routes", action="store_true", help="독립 경로 질의 60건 추가")
     parser.add_argument("--road-pairs", choices=["its", "ktdb"], help="별도로 수집한 노드 쌍")
+    parser.add_argument("--ktdb", choices=["report", "national"], help="KTDB 통행거리 표 또는 표와 전국 도로망")
     args = parser.parse_args()
+    if args.ktdb and args.road_pairs:
+        parser.error("KTDB 전용 학습·평가와 타 도로 표본을 섞지 마세요.")
     if args.suite and (args.challenge or not args.mixed):
         parser.error("--suite에는 --mixed를 함께 지정하고 --challenge는 빼세요.")
     adapter = model_output(args.tag) / "adapter"
@@ -80,6 +83,12 @@ def main():
     if args.road_pairs:
         from road_pairs import load_pairs
         suites.append(("링크", load_pairs(args.road_pairs)[1]))
+    if args.ktdb:
+        from ktdb_report import load_report, report_questions
+        suites.append(("KTDB 지역", report_questions(load_report())[1]))
+        if args.ktdb == "national":
+            from ktdb import load_training
+            suites.append(("KTDB 도로", load_training()[1]))
     if args.check:
         assert score({"tool": "snap"}, '{"tool":"snap"}') == (True, True)
         assert score({"tool": "snap"}, '잘못된 답변') == (False, False)

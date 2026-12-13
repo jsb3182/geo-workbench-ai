@@ -7,10 +7,12 @@ from threading import Lock
 
 from generate import ROOT, SYSTEM
 from road_pairs import its_archive
+from ktdb_chat import KTDBChat
+from ktdb import FILE as KTDB_NETWORK
 from train_lora import load_model, model_output, prompt
 
 HOST, PORT = "127.0.0.1", 18762
-TAG = "v0.3.1"
+TAG = "v0.4.0"
 ORIGINS = {"https://geo-workbench-33r.pages.dev", "http://127.0.0.1:5179"}
 BUSY = Lock()
 
@@ -41,6 +43,8 @@ def validate_result(question, result):
     if not all(isinstance(s, str) and s.strip() for s in (a, b)):
         raise ValueError
     if a not in question or b not in question[question.index(a) + len(a):]:
+        raise ValueError
+    if any(v.isdecimal() and not re.search(r"(?<!\d)" + re.escape(v) + r"(?!\d)", question) for v in (a, b)):
         raise ValueError
     return args
 
@@ -82,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def accept_origin(self):
-        if self.path not in {"/route-intent", "/road-network"} or not allowed(self.headers.get("Host"), self.headers.get("Origin")):
+        if self.path not in {"/route-intent", "/road-network", "/ktdb-info", "/ktdb-route"} or not allowed(self.headers.get("Host"), self.headers.get("Origin")):
             self.send_error(403)
             return False
         return True
@@ -99,7 +103,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/zip" if binary else "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        if payload:
+            try:
+                self.wfile.write(payload)
+            except ConnectionError:
+                pass
 
     def do_OPTIONS(self):
         if self.accept_origin():
@@ -115,6 +123,10 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 2048:
                 return self.respond(413)
             body = self.rfile.read(size)
+            if self.path == "/ktdb-info":
+                if body != b"{}":
+                    return self.respond(400)
+                return self.respond(200, self.server.ktdb.info())
             if self.path == "/road-network":
                 if body != b"{}":
                     return self.respond(400)
@@ -141,11 +153,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(503)
         finally:
             BUSY.release()
+        if self.path == "/ktdb-route":
+            try:
+                pair = self.server.ktdb.answer(pair)
+            except ValueError:
+                return self.respond(404)
         self.respond(200, pair)
 
 
 if __name__ == "__main__":
     with ThreadingHTTPServer((HOST, PORT), Handler) as service:
+        service.ktdb = KTDBChat.load(national=KTDB_NETWORK.is_file())
         service.infer = load_inference()
         print(f"최단거리 챗봇 {TAG} 준비 완료 {HOST}:{PORT}", flush=True)
         service.serve_forever()

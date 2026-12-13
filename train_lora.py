@@ -100,7 +100,10 @@ def main():
     parser.add_argument("--batch", type=int, choices=[1, 2, 4, 8], default=4)
     parser.add_argument("--routes", action="store_true", help="최단거리와 거절 예제 추가")
     parser.add_argument("--road-pairs", choices=["its", "ktdb"], help="별도로 수집한 노드 쌍")
+    parser.add_argument("--ktdb", choices=["report", "national"], help="KTDB 통행거리 표 또는 표와 전국 도로망")
     args = parser.parse_args()
+    if args.ktdb and args.road_pairs:
+        parser.error("KTDB 전용 학습·평가와 타 도로 표본을 섞지 마세요.")
     output = model_output(args.tag)
     train, test = prepare(args.mixed, args.diverse, args.routes)
     if args.road_pairs:
@@ -108,6 +111,16 @@ def main():
         fit, held = load_pairs(args.road_pairs)
         train += fit
         test += held
+    if args.ktdb:
+        from ktdb_report import load_report, report_questions
+        fit, held = report_questions(load_report())
+        train += fit
+        test += held
+        if args.ktdb == "national":
+            from ktdb import load_training
+            fit, held = load_training()
+            train += fit
+            test += held
     print("학습 입력 확인", len(train), "별도 평가", len(test), BASE, output, flush=True)
     if args.check:
         return
