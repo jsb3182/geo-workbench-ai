@@ -21,7 +21,7 @@ def model_output(tag):
     return target
 
 
-def prepare(mixed=False, diverse=False):
+def prepare(mixed=False, diverse=False, routes=False):
     if (Path(os.environ.get("HF_HOME", "")).resolve() != ROOT / "cache"
             or OUTPUTS.resolve() != OUTPUTS or not OUTPUTS.is_dir()):
         raise SystemExit("같은 세션에서 scripts/init-data.ps1을 실행하세요.")
@@ -42,6 +42,10 @@ def prepare(mixed=False, diverse=False):
     if diverse:
         from variants import variants
         train += variants()
+    if routes:
+        from route_samples import route_rows
+        train += route_rows()
+        test += route_rows(evaluation=True)
     return train, test
 
 
@@ -94,9 +98,16 @@ def main():
     parser.add_argument("--engine", choices=["unsloth", "peft"], default="unsloth")
     parser.add_argument("--epochs", type=int, choices=[1, 2], default=2)
     parser.add_argument("--batch", type=int, choices=[1, 2, 4, 8], default=4)
+    parser.add_argument("--routes", action="store_true", help="최단거리와 거절 예제 추가")
+    parser.add_argument("--road-pairs", choices=["its", "ktdb"], help="별도로 수집한 노드 쌍")
     args = parser.parse_args()
     output = model_output(args.tag)
-    train, test = prepare(args.mixed, args.diverse)
+    train, test = prepare(args.mixed, args.diverse, args.routes)
+    if args.road_pairs:
+        from road_pairs import load_pairs
+        fit, held = load_pairs(args.road_pairs)
+        train += fit
+        test += held
     print("학습 입력 확인", len(train), "별도 평가", len(test), BASE, output, flush=True)
     if args.check:
         return

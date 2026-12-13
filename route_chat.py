@@ -1,0 +1,151 @@
+"""이 PC의 브라우저에만 최단거리 도구 인자를 반환하는 로컬 추론기."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import re
+from threading import Lock
+
+from generate import ROOT, SYSTEM
+from road_pairs import its_archive
+from train_lora import load_model, model_output, prompt
+
+HOST, PORT = "127.0.0.1", 18762
+TAG = "v0.3.1"
+ORIGINS = {"https://geo-workbench-33r.pages.dev", "http://127.0.0.1:5179"}
+BUSY = Lock()
+
+
+def allowed(host, origin):
+    return host == f"{HOST}:{PORT}" and origin in ORIGINS
+
+
+def parse_body(body):
+    data = json.loads(body)
+    if not isinstance(data, dict) or set(data) != {"question"}:
+        raise ValueError
+    question = data["question"]
+    if not isinstance(question, str) or not 1 <= len(question.strip()) <= 160:
+        raise ValueError
+    if re.search(r"[<>\x00-\x1f]|\d+\.\d+", question.replace("->", "")):
+        raise ValueError
+    return question.strip()
+
+
+def validate_result(question, result):
+    if not isinstance(result, dict) or result.get("tool") != "shortest_path":
+        raise ValueError
+    args = result.get("arguments")
+    if not isinstance(args, dict) or set(args) != {"origin", "destination"}:
+        raise ValueError
+    a, b = args["origin"], args["destination"]
+    if not all(isinstance(s, str) and s.strip() for s in (a, b)):
+        raise ValueError
+    if a not in question or b not in question[question.index(a) + len(a):]:
+        raise ValueError
+    return args
+
+
+def load_inference():
+    if os.environ.get("HF_HOME") != str(ROOT / "cache"):
+        raise SystemExit("scripts/init-data.ps1을 먼저 실행하세요.")
+    os.environ.update(HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
+    adapter = model_output(TAG) / "adapter"
+    if adapter.resolve() != adapter or not (adapter / "adapter_model.safetensors").is_file():
+        raise SystemExit("경로 어댑터를 먼저 학습하세요.")
+    import torch
+    from peft import PeftModel
+    base, tokenizer = load_model("peft")
+    model = PeftModel.from_pretrained(base, str(adapter), local_files_only=True)
+    model.eval()
+    model.config.use_cache = True
+    model.generation_config.max_length = None
+
+    @torch.inference_mode()
+    def infer(question):
+        messages = [dict(role="system", content=SYSTEM), dict(role="user", content=question)]
+        data = tokenizer(prompt(tokenizer, messages), return_tensors="pt", add_special_tokens=False).to(model.device)
+        n = data["input_ids"].shape[1]
+        if n > 400:
+            raise ValueError
+        result = model.generate(**data, do_sample=False, max_new_tokens=112, pad_token_id=tokenizer.pad_token_id)
+        answer = tokenizer.decode(result[0, n:], skip_special_tokens=True)
+        return validate_result(question, json.loads(answer))
+    return infer
+
+
+class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(10)
+
+    def log_message(self, *args):
+        pass
+
+    def accept_origin(self):
+        if self.path not in {"/route-intent", "/road-network"} or not allowed(self.headers.get("Host"), self.headers.get("Origin")):
+            self.send_error(403)
+            return False
+        return True
+
+    def respond(self, status, data=None):
+        binary = isinstance(data, bytes)
+        payload = data if binary else (json.dumps(data, ensure_ascii=False).encode() if data else b"")
+        self.send_response(status)
+        self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+        self.send_header("Access-Control-Allow-Methods", "POST")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Type", "application/zip" if binary else "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_OPTIONS(self):
+        if self.accept_origin():
+            self.respond(204)
+
+    def do_POST(self):
+        if not self.accept_origin():
+            return
+        if self.headers.get_content_type() != "application/json" or "Transfer-Encoding" in self.headers:
+            return self.respond(415)
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 2048:
+                return self.respond(413)
+            body = self.rfile.read(size)
+            if self.path == "/road-network":
+                if body != b"{}":
+                    return self.respond(400)
+                if not BUSY.acquire(blocking=False):
+                    return self.respond(429)
+                try:
+                    archive = its_archive()
+                except (OSError, ValueError):
+                    return self.respond(502)
+                finally:
+                    BUSY.release()
+                self.connection.settimeout(90)
+                return self.respond(200, archive)
+            question = parse_body(body)
+        except (ValueError, RecursionError):
+            return self.respond(400)
+        if not BUSY.acquire(blocking=False):
+            return self.respond(429)
+        try:
+            pair = self.server.infer(question)
+        except ValueError:
+            return self.respond(422)
+        except RuntimeError:
+            return self.respond(503)
+        finally:
+            BUSY.release()
+        self.respond(200, pair)
+
+
+if __name__ == "__main__":
+    with ThreadingHTTPServer((HOST, PORT), Handler) as service:
+        service.infer = load_inference()
+        print(f"최단거리 챗봇 {TAG} 준비 완료 {HOST}:{PORT}", flush=True)
+        service.serve_forever()

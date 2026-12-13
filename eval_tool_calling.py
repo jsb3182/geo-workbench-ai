@@ -60,9 +60,11 @@ def main():
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--challenge", action="store_true", help="별도 변형 질의 40건만 평가")
     parser.add_argument("--suite", action="store_true", help="기본 평가, 변형 질의와 독립 평가를 연속 실행")
+    parser.add_argument("--routes", action="store_true", help="독립 경로 질의 60건 추가")
+    parser.add_argument("--road-pairs", choices=["its", "ktdb"], help="별도로 수집한 노드 쌍")
     args = parser.parse_args()
     if args.suite and (args.challenge or not args.mixed):
-        parser.error("--suite에는 --mixed만 함께 지정하세요.")
+        parser.error("--suite에는 --mixed를 함께 지정하고 --challenge는 빼세요.")
     adapter = model_output(args.tag) / "adapter"
     _, rows = prepare(args.mixed and not args.challenge)
     if args.challenge:
@@ -72,6 +74,12 @@ def main():
     if args.suite:
         from challenge import questions, audit, legal_names
         suites.extend([("변형", questions()), ("추가", audit(legal_names()))])
+    if args.routes:
+        from route_samples import route_rows
+        suites.append(("경로", route_rows(evaluation=True)))
+    if args.road_pairs:
+        from road_pairs import load_pairs
+        suites.append(("링크", load_pairs(args.road_pairs)[1]))
     if args.check:
         assert score({"tool": "snap"}, '{"tool":"snap"}') == (True, True)
         assert score({"tool": "snap"}, '잘못된 답변') == (False, False)
