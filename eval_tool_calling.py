@@ -63,6 +63,7 @@ def main():
     parser.add_argument("--routes", action="store_true", help="독립 경로 질의 60건 추가")
     parser.add_argument("--road-pairs", choices=["its", "ktdb"], help="별도로 수집한 노드 쌍")
     parser.add_argument("--ktdb", choices=["report", "national"], help="KTDB 통행거리 표 또는 표와 전국 도로망")
+    parser.add_argument("--spatial", action="store_true", help="법정동 기반 조건별 필지 분석과 거절 예제 추가")
     args = parser.parse_args()
     if args.ktdb and args.road_pairs:
         parser.error("KTDB 전용 학습·평가와 타 도로 표본을 섞지 마세요.")
@@ -89,6 +90,9 @@ def main():
         if args.ktdb == "national":
             from ktdb import load_training
             suites.append(("KTDB 도로", load_training()[1]))
+    if args.spatial:
+        from spatial_samples import materialize
+        suites.append(("공간분석", materialize()[1]))
     if args.check:
         assert score({"tool": "snap"}, '{"tool":"snap"}') == (True, True)
         assert score({"tool": "snap"}, '잘못된 답변') == (False, False)
