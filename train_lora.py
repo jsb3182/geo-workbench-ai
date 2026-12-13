@@ -1,61 +1,136 @@
-"""로컬 NVIDIA GPU에서 Qwen 어댑터를 학습한다."""
+"""로컬 NVIDIA GPU에서 응답 부분만 학습하는 Qwen 4비트 어댑터."""
 import argparse
 import os
 from pathlib import Path
+import re
+
 from generate import ROOT, load, validate
 
 BASE = "unsloth/Qwen3-4B-Instruct-2507-unsloth-bnb-4bit"
+REVISION = "7744afa8566e264af1a92a806d8d9aae00cc7c78"
+LOCAL_MODEL = ROOT / "cache" / REVISION
 OUTPUTS = ROOT / "outputs"
 
 
-def prepare():
-    if Path(os.environ.get("HF_HOME", "")).resolve() != ROOT / "cache" or OUTPUTS.resolve() != OUTPUTS:
+def model_output(tag):
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        raise ValueError("버전은 v0.1.0 형식이어야 합니다.")
+    target = OUTPUTS / tag
+    if target.resolve() != target or target.is_symlink() or target.is_junction():
+        raise ValueError("모델 경로 확인 필요")
+    return target
+
+
+def prepare(mixed=False):
+    if (Path(os.environ.get("HF_HOME", "")).resolve() != ROOT / "cache"
+            or OUTPUTS.resolve() != OUTPUTS or not OUTPUTS.is_dir()):
         raise SystemExit("같은 세션에서 scripts/init-data.ps1을 실행하세요.")
-    os.environ["UNSLOTH_COMPILE_LOCATION"] = str(Path.cwd() / "build" / "compiled")
-    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    build = Path(__file__).resolve().parent / "build"
+    os.environ.update(UNSLOTH_COMPILE_LOCATION=str(build / "compiled"),
+                      TRITON_CACHE_DIR=str(build / "triton"),
+                      TORCHINDUCTOR_CACHE_DIR=str(build / "inductor"),
+                      HF_HUB_DISABLE_TELEMETRY="1", UNSLOTH_DISABLE_STATISTICS="1",
+                      HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1", WANDB_DISABLED="true",
+                      TOKENIZERS_PARALLELISM="false", HF_HUB_DISABLE_PROGRESS_BARS="1")
     train, test = load("train.jsonl"), load("eval.jsonl")
     validate(train, test)
+    if mixed:
+        from address_samples import address_splits, road_rows
+        address_train, address_test = address_splits()
+        train = train + list(road_rows(0, 96)) + address_train
+        test = test + list(road_rows(200, 24)) + address_test
     return train, test
+
+
+def prompt(tokenizer, messages):
+    return tokenizer.apply_chat_template(messages[:2], tokenize=False, add_generation_prompt=True)
+
+
+def encode(tokenizer, messages):
+    inputs = tokenizer.encode(prompt(tokenizer, messages), add_special_tokens=False)
+    answer = tokenizer.encode(messages[2]["content"], add_special_tokens=False) + [tokenizer.eos_token_id]
+    return {"input_ids": inputs + answer, "labels": [-100] * len(inputs) + answer,
+            "attention_mask": [1] * (len(inputs) + len(answer))}
+
+
+def load_model(engine):
+    if LOCAL_MODEL.resolve() != LOCAL_MODEL or not (LOCAL_MODEL / "model.safetensors").is_file():
+        raise ValueError("검증된 로컬 모델을 먼저 준비하세요.")
+    if engine == "unsloth":
+        from unsloth import FastLanguageModel
+        return FastLanguageModel.from_pretrained(model_name=str(LOCAL_MODEL), max_seq_length=512,
+            load_in_4bit=True, trust_remote_code=False, local_files_only=True)
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(LOCAL_MODEL, local_files_only=True, trust_remote_code=False)
+    model = AutoModelForCausalLM.from_pretrained(LOCAL_MODEL, device_map={"": 0},
+        dtype=torch.bfloat16, local_files_only=True, trust_remote_code=False, attn_implementation="sdpa")
+    return model, tok
+
+
+def add_adapter(model, engine):
+    settings = dict(r=8, lora_alpha=16, lora_dropout=0, bias="none",
+                    target_modules=["q_proj", "k_proj", "v_proj", "o_proj"])
+    if engine == "unsloth":
+        from unsloth import FastLanguageModel
+        return FastLanguageModel.get_peft_model(model, use_gradient_checkpointing=False,
+                                                random_state=3182, **settings)
+    from peft import LoraConfig, get_peft_model
+
+    model.requires_grad_(False)
+    return get_peft_model(model, LoraConfig(task_type="CAUSAL_LM", **settings))
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--mixed", action="store_true", help="승인받은 국내 주소 학습 자료 포함")
     parser.add_argument("--tag", default="v0.1.0")
+    parser.add_argument("--engine", choices=["unsloth", "peft"], default="unsloth")
+    parser.add_argument("--epochs", type=int, choices=[1, 2], default=2)
+    parser.add_argument("--batch", type=int, choices=[1, 2, 4, 8], default=4)
     args = parser.parse_args()
-    train, _ = prepare()
-    import re
-    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.tag):
-        raise SystemExit("버전은 v0.1.0 형식이어야 합니다.")
-    output = OUTPUTS / args.tag
+    output = model_output(args.tag)
+    train, test = prepare(args.mixed)
+    print("학습 입력 확인", len(train), "별도 평가", len(test), BASE, output, flush=True)
     if args.check:
-        print("학습 입력 확인", len(train), BASE, output)
         return
     if output.exists():
         raise SystemExit("기존 체크포인트 보호를 위해 새 버전을 지정하세요.")
-    from unsloth import FastLanguageModel, is_bfloat16_supported
     import torch
-    from datasets import Dataset, disable_caching
-    from trl import SFTTrainer, SFTConfig
-    if not torch.cuda.is_available():
-        raise SystemExit("로컬 CUDA GPU가 필요합니다.")
-    disable_caching()
-    model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name=BASE, max_seq_length=1024, load_in_4bit=True,
-        trust_remote_code=False, cache_dir=os.environ["HF_HUB_CACHE"])
-    model = FastLanguageModel.get_peft_model(
-        model, r=16, lora_alpha=32, lora_dropout=0, bias="none",
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "up_proj", "down_proj", "gate_proj"],
-        use_gradient_checkpointing="unsloth", random_state=3182)
-    dataset = Dataset.from_list([{"messages": r["messages"]} for r in train])
-    bf16 = is_bfloat16_supported()
-    config = SFTConfig(output_dir=str(output), max_length=1024, per_device_train_batch_size=1,
-                       gradient_accumulation_steps=8, num_train_epochs=2, learning_rate=2e-4,
-                       bf16=bf16, fp16=not bf16, save_strategy="epoch", save_total_limit=2,
-                       logging_steps=10, report_to="none", seed=3182, dataset_num_proc=1)
-    trainer = SFTTrainer(model=model, processing_class=tokenizer, train_dataset=dataset, args=config)
-    trainer.train()
+    if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
+        raise SystemExit("BF16 지원 로컬 CUDA GPU가 필요합니다.")
+    torch.manual_seed(3182)
+    model, tokenizer = load_model(args.engine)
+    if not getattr(model, "is_loaded_in_4bit", False) or model.device.type != "cuda":
+        raise SystemExit("4비트 GPU 로드 실패")
+    model.config.use_cache = False
+    model = add_adapter(model, args.engine)
+    model.print_trainable_parameters()
+    tokenizer.padding_side = "right"
+    dataset = [encode(tokenizer, r["messages"]) for r in train]
+    longest = max(len(row["input_ids"]) for row in dataset)
+    if longest > 512:
+        raise ValueError("잘림 방지를 위해 입력 길이를 확인하세요.")
+    print("최장 토큰 수", longest, "학습 대상 토큰", sum(
+        label != -100 for rec in dataset for label in rec["labels"]), flush=True)
+    from transformers import Trainer, TrainingArguments, DataCollatorForSeq2Seq
+    settings = TrainingArguments(
+        output_dir=str(output), per_device_train_batch_size=args.batch,
+        gradient_accumulation_steps=8 // args.batch, num_train_epochs=args.epochs,
+        learning_rate=1.5e-4, warmup_steps=8, lr_scheduler_type="cosine", optim="adamw_torch",
+        bf16=True, save_strategy="epoch", save_total_limit=2, save_only_model=True,
+        logging_first_step=True, logging_steps=10, seed=3182, report_to="none",
+        disable_tqdm=True, dataloader_num_workers=0, push_to_hub=False)
+    trainer = Trainer(model=model, train_dataset=dataset, args=settings,
+        data_collator=DataCollatorForSeq2Seq(tokenizer, pad_to_multiple_of=8, label_pad_token_id=-100))
+    result = trainer.train()
+    if not 0 < result.training_loss < 100:
+        raise ValueError("학습 손실값 이상")
     model.save_pretrained(str(output / "adapter"), safe_serialization=True)
+    print("어댑터 저장 완료", output / "adapter", "학습 단계", result.global_step,
+          "최대 GPU 메모리(MiB)", torch.cuda.max_memory_allocated() // 2**20, flush=True)
 
 
 if __name__ == "__main__":
