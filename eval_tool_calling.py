@@ -19,6 +19,7 @@ def evaluate(model, tokenizer, rows, batch, label):
 
     model.eval()
     model.config.use_cache = True
+    model.generation_config.max_length = None
     tokenizer.padding_side = "left"
     correct, counts = Counter(), Counter()
     samples = [(row["category"], prompt(tokenizer, row["messages"]),
@@ -57,21 +58,34 @@ def main():
     parser.add_argument("--mixed", action="store_true")
     parser.add_argument("--batch", type=int, default=16, choices=[1, 2, 4, 8, 16, 32])
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--challenge", action="store_true", help="별도 변형 질의 40건만 평가")
+    parser.add_argument("--suite", action="store_true", help="기본 평가, 변형 질의와 독립 평가를 연속 실행")
     args = parser.parse_args()
+    if args.suite and (args.challenge or not args.mixed):
+        parser.error("--suite에는 --mixed만 함께 지정하세요.")
     adapter = model_output(args.tag) / "adapter"
-    _, rows = prepare(args.mixed)
+    _, rows = prepare(args.mixed and not args.challenge)
+    if args.challenge:
+        from challenge import questions
+        rows = questions()
+    suites = [("검증", rows)]
+    if args.suite:
+        from challenge import questions, audit, legal_names
+        suites.extend([("변형", questions()), ("추가", audit(legal_names()))])
     if args.check:
         assert score({"tool": "snap"}, '{"tool":"snap"}') == (True, True)
         assert score({"tool": "snap"}, '잘못된 답변') == (False, False)
-        print("평가 입력 및 채점 확인", len(rows))
+        print("평가 입력 및 채점 확인", [(name, len(group)) for name, group in suites])
         return
     if not (adapter / "adapter_model.safetensors").is_file() or adapter.resolve() != adapter:
         raise SystemExit("해당 버전의 어댑터가 없습니다.")
     from peft import PeftModel
     model, tok = load_model("peft")
-    evaluate(model, tok, rows, args.batch, "Base")
+    for name, group in suites:
+        evaluate(model, tok, group, args.batch, f"Base {name}")
     tuned = PeftModel.from_pretrained(model, str(adapter), local_files_only=True)
-    evaluate(tuned, tok, rows, args.batch, "LoRA")
+    for name, group in suites:
+        evaluate(tuned, tok, group, args.batch, f"LoRA {name}")
 
 
 if __name__ == "__main__":

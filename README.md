@@ -1,5 +1,7 @@
 # 로컬 합성 데이터와 모델 평가
 
+[2026년 12월 13일 학습 코드와 실험 결과](TRAINING.md)에 두 버전의 실행 명령, 환경, 체크포인트 해시와 한계를 기록했다. 최신 학습은 `--mixed --diverse`를 사용한다.
+
 D:의 이 저장소에서 PowerShell로 실행한다. E:에는 데이터셋, 모델 캐시, 학습 산출물과 geocoder-kr DB만 보관한다. Python 3.12 이상에서 데이터 생성·검증은 별도 패키지가 필요 없다.
 
 ```powershell
@@ -44,13 +46,15 @@ python collect.py --check
 .\scripts\init-data.ps1
 python aihub.py
 python aihub.py --check
+python aihub.py --clean
+python aihub.py --clean --check
 ```
 
 ## NVIDIA GPU에서 학습하기
 
 코드와 가상환경은 D:에 두고 모델과 데이터는 E:에 둔다. 학습 직전 E: 드라이브에 오류가 없는지 확인한다. 외부 전송과 모델 공개를 사용하지 않는 국내 PC에서 실행한다. 학습 대상은 도구 선택과 인자 작성, 발화에 있는 주소 표현 추출이다. 좌표 예측과 범용 질의응답은 별도 작업이다.
 
-Windows의 NVIDIA RTX 5070 12GB에서 Python 3.12, CUDA 12.8용 PyTorch와 Unsloth로 검증한 구성이다. 다른 GPU의 경우 [PyTorch 설치 안내](https://pytorch.org/get-started/locally/)를 확인한다. 아래에서 가상환경 생성은 최초 1회만 실행한다.
+Windows의 NVIDIA RTX 5070 12GB에서 Python 3.12, CUDA 12.8용 PyTorch와 Unsloth로 검증한 구성이다. 다른 GPU의 경우 [PyTorch 설치 안내](https://pytorch.org/get-started/locally/)를 확인한다. 아래에서 가상환경 생성은 최초 1회만 실행한다. PyTorch의 선택 확장과 xFormers를 불러오지 못해 기본 연산을 사용한 환경이다.
 
 ```powershell
 py -3.12 -m venv build\cuda

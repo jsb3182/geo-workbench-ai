@@ -47,3 +47,15 @@ class TrainingTest(unittest.TestCase):
         self.assertEqual(score(expected, '{"tool":"geocode"}'), (True, False))
         self.assertEqual(score(expected, '[]'), (False, False))
         self.assertEqual(score(expected, '잘못된 응답'), (False, False))
+
+    def test_paraphrases(self):
+        from challenge import questions
+        from generate import generate
+        rows = questions()
+        prior = {row["messages"][1]["content"] for split in generate() for row in split}
+        self.assertEqual(len(rows), 40)
+        prompts = {r["messages"][1]["content"] for r in rows}
+        self.assertEqual(len(prompts), 40)
+        self.assertFalse(prompts & prior)
+        for r in rows:
+            self.assertIn("tool", json.loads(r["messages"][-1]["content"]))

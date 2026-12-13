@@ -21,7 +21,7 @@ def model_output(tag):
     return target
 
 
-def prepare(mixed=False):
+def prepare(mixed=False, diverse=False):
     if (Path(os.environ.get("HF_HOME", "")).resolve() != ROOT / "cache"
             or OUTPUTS.resolve() != OUTPUTS or not OUTPUTS.is_dir()):
         raise SystemExit("같은 세션에서 scripts/init-data.ps1을 실행하세요.")
@@ -39,6 +39,9 @@ def prepare(mixed=False):
         address_train, address_test = address_splits()
         train = train + list(road_rows(0, 96)) + address_train
         test = test + list(road_rows(200, 24)) + address_test
+    if diverse:
+        from variants import variants
+        train += variants()
     return train, test
 
 
@@ -86,13 +89,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--mixed", action="store_true", help="승인받은 국내 주소 학습 자료 포함")
+    parser.add_argument("--diverse", action="store_true", help="한국어 표현 보강 예제 1,200건 추가")
     parser.add_argument("--tag", default="v0.1.0")
     parser.add_argument("--engine", choices=["unsloth", "peft"], default="unsloth")
     parser.add_argument("--epochs", type=int, choices=[1, 2], default=2)
     parser.add_argument("--batch", type=int, choices=[1, 2, 4, 8], default=4)
     args = parser.parse_args()
     output = model_output(args.tag)
-    train, test = prepare(args.mixed)
+    train, test = prepare(args.mixed, args.diverse)
     print("학습 입력 확인", len(train), "별도 평가", len(test), BASE, output, flush=True)
     if args.check:
         return
