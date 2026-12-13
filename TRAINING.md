@@ -90,7 +90,7 @@ v0.2.1은 기존 GIS 도구 800건, 도로명 96건, 주소 표현 400건과 1,2
 .\scripts\start-route-chat.ps1
 ```
 
-[웹 작업실](https://geo-workbench-33r.pages.dev/)에서 **AI 브리핑 → 최단거리 챗봇 → 한국어 LLM**을 선택한다. 브라우저가 이 사이트에서 로컬 네트워크에 연결할지 물을 수 있다. 전국망을 받으려면 **전국 표준노드링크 받기**를 누른다. 가상 예제와 직접 선택한 도로망은 기본 입력으로도 계산할 수 있다.
+[웹 작업실](https://geo-workbench-33r.pages.dev/)에서 **AI 브리핑 → 최단거리 챗봇 → 한국어 LLM**을 선택한다. 브라우저가 이 사이트에서 로컬 네트워크에 연결할지 물을 수 있다. 전국망은 **전국 표준노드링크 열기**를 누른다. 가상 예제와 직접 선택한 도로망은 기본 입력으로도 계산할 수 있다.
 
 [route_chat.py](route_chat.py)는 127.0.0.1의 18762 포트에서만 실행한다. 사이트 출처는 위 공개 주소와 http://127.0.0.1:5179 둘만 허용한다. 질문은 최대 160자로 제한하고 기록하지 않는다. `/route-intent`는 원문에 순서대로 등장하는 두 지점을 반환한다. 질문에 개인정보와 좌표를 넣지 않는다. `/road-network`는 사용자가 버튼을 누를 때 고정된 [국가교통정보센터 자료실](https://www.its.go.kr/nodelink/nodelinkRef)의 2026년 12월 1일자 파일만 받아 브라우저에 전달한다. 임의 URL을 받지 않는다. 브라우저에서 방향별 거리 합을 계산하며 회전 제한, 차량별 제약 및 교통 상황은 적용하지 않는다.
 
@@ -164,3 +164,50 @@ $env:CUDA_VISIBLE_DEVICES='0'
 ### 전국 지역간 도로망
 
 [KTDB 신청 자료](https://www.ktdb.go.kr/www/contents.do?key=202)의 전국 지역간 도로 네트워크는 별도로 처리한다. [ktdb.py](ktdb.py)의 `--archive`로 신청 ZIP 안의 항목을 확인하고 `--member`에 2024년 기준 EMME 파일 경로를 지정한다. 장래 계획망과 혼합하지 않는다. 방향별 자동차 링크를 읽고 센트로이드 연결 및 도보 전용 링크를 제외한다. 같은 방향의 병렬 링크는 최단 길이로 통합한다. 좌표를 제거한 그래프와 학습·평가 경로를 E 드라이브의 JSONL에 기록한다. 독립 검증은 NetworkX를 사용한다. 학습과 평가에서 `--ktdb national`을 지정하면 통행거리 표에 추가로 다중 링크 최단경로 질문을 사용한다.
+
+## 전국 지역간 도로망 학습 v0.4.1
+
+2026년 12월 13일에 [국가교통DB 신청 자료](https://www.ktdb.go.kr/www/contents.do?key=202) 2025-TRNT-RO-00의 2024년 기준망을 사용했다. 압축 해제한 도로망 파일과 신청 ZIP의 해당 파일이 일치했다. [변환과 검산](ktdb.py)에서 2030년과 2035년 계획망을 제외했다. 자동차 모드의 방향을 보존한 결과는 노드 41,595개와 링크 90,973개다. 센트로이드 연결을 제거했으므로 전체 레코드 수와 다르다.
+
+[학습](train_lora.py)은 기본 모델에서 새 어댑터를 만들었다. 합성 800건, 경로와 거절 480건, 보고서 174건, 실제 도로망에서 추출한 경로 600건을 사용했다. Qwen이 질문에서 도구와 양 끝 번호를 뽑으면 [챗봇](ktdb_chat.py)이 그래프에서 최단거리를 계산한다. 경로 표본 사이에 중간 노드도 공유하지 않는다. 실시간 속도나 좌표는 모델에 넣지 않았다.
+
+| [독립 평가](eval_tool_calling.py) | 기본 모델 완전 일치 | v0.4.1 완전 일치 |
+|---|---:|---:|
+| 기본 GIS | 0/200 | 200/200 |
+| 일반 경로와 거절 | 0/60 | 60/60 |
+| KTDB 지역명 | 0/12 | 12/12 |
+| KTDB 노드 | 0/100 | 100/100 |
+
+평가는 미리 정한 문형의 도구 호출과 인자에 한정된다. 별도로 NetworkX에서 검산한 100개의 거리도 모두 일치했다. 실도로 주행이나 임의의 자유 질의 정확도를 보장하지 않는다. 학습은 1에포크 257단계로 108.3초가 걸렸다. 최대 GPU 사용량은 6,094 MiB다. 최종 어댑터와 마지막 체크포인트의 가중치는 각각 23,631,240바이트이며 SHA-256이 일치했다.
+
+### 재현
+
+기존 CUDA 환경을 사용한다. 신청 ZIP의 경로를 `$zip`, 압축 해제한 2024년 .in 파일 경로를 `$original`로 지정한다. `$member`에는 첫 명령에 표시된 2024_JUNKUK_도로.in의 전체 내부 경로를 입력한다. 기존 학습망이 있으면 대조만 한다. 이미 학습한 버전이라면 두 명령에 동일한 새 태그를 쓴다.
+
+```powershell
+.\scripts\init-data.ps1
+$py = '.\build\cuda\Scripts\python.exe'
+$env:HF_HUB_OFFLINE = '1'
+$env:HF_DATASETS_OFFLINE = '1'
+& $py -X utf8 ktdb.py --archive $zip
+& $py -X utf8 ktdb.py --archive $zip --member $member --original $original
+& $py -X utf8 train_lora.py --routes --ktdb national --tag v0.4.1 --engine unsloth --epochs 1 --batch 4
+& $py -X utf8 eval_tool_calling.py --routes --ktdb national --tag v0.4.1 --batch 16
+.\scripts\start-route-chat.ps1
+```
+
+### 이 PC의 도로 정보
+
+- [표준노드링크](https://www.its.go.kr/nodelink/nodelinkRef)는 KTDB와 별도 체계다. [로더](road_pairs.py)는 데이터 루트에 사용자가 둔 `[2026-12-01]NODELINKDATA` 폴더의 MOCT_NODE.dbf와 MOCT_LINK.dbf만 메모리에서 압축한다. 노드 1,196,087개, 링크 1,583,274개를 검증했다. 폴더가 없을 때만 기존 공식 다운로드를 사용한다.
+- [교통 조회](traffic.py)는 [국가교통정보센터 교통소통정보](https://www.its.go.kr/opendata/opendataList?service=traffic)를 수동 요청할 때만 호출한다. 0.01도로 반올림한 중심에서 사방 0.01도 범위를 쓴다. 같은 범위의 성공 응답은 5분간 메모리에 보관하고 새 호출은 최소 10초 간격으로 제한한다. 월간 한도는 발급처 기준이다. 지도 파일이나 질문은 전송하지 않는다.
+- 키는 현재 사용자 환경변수 `GEO_ITS_KEY` 또는 Windows DPAPI로 암호화한 사용자 파일에서 읽는다. 키가 없어도 경로 계산과 CSV 조회는 가능하다. 새 PC에서 개인 키를 설정할 때만 다음 코드를 실행한다. 기존 값을 덮어쓰지 않는다.
+
+```powershell
+$dir = Join-Path $HOME '.geo-workbench'
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+Read-Host 'ITS 인증키' -AsSecureString | ConvertFrom-SecureString |
+    Out-File -LiteralPath (Join-Path $dir 'its.dpapi') -Encoding ascii -NoNewline -NoClobber
+```
+
+- 데이터 루트의 사용자 제공 CP949 파일은 읽기 전용으로 처리한다. 행정안전부_상습 결빙구간.csv 3,112행 중 7행은 양 끝점이 같고, 380행은 근사 직선거리가 신고 길이의 115%에 100m를 더한 값보다 길다. 이 기준은 이 프로젝트의 보수적 필터다. 나머지 2,725행 중 조회 중심 10km 이내의 가까운 끝점 최대 6개를 표시한다. 노선상의 실제 최근접점과는 다르다.
+- 안개취약.csv 6행은 이정과 구간명이 있고 좌표가 없다. 노선별 목록으로만 쓴다. 두 파일 모두 현재 발생 여부나 비발생 대조군을 제공하지 않아 위험 예측 학습에 쓰지 않았다. 사용자가 선택한 경우에만 로컬 조회 결과를 브라우저에 보낸다. 파일 교체 후에는 서비스를 다시 실행한다.

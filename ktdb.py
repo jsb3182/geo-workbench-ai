@@ -187,11 +187,27 @@ def validate_network():
           "학습", len(train), "최단거리 교차검증", len(test))
 
 
+def baseline_bytes(archive, member, original=None):
+    """상위 폴더에는 장래망에도 2024가 들어가므로 내부 파일명을 별도로 확인한다."""
+    info = archive.getinfo(member)
+    if Path(member).name != "2024_JUNKUK_도로.in" or not 0 < info.file_size <= 256 * 1024 * 1024:
+        raise ValueError("2024년 기준 도로망 파일을 선택하세요.")
+    data = archive.read(info)
+    if original is None:
+        return data
+    if original.stat().st_size != len(data) or original.read_bytes() != data:
+        raise ValueError("압축 해제된 파일과 KTDB 원본이 다릅니다.")
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--archive", type=Path, help="국가교통DB 공식 신청 자료")
     parser.add_argument("--member", help="2024년 기준 도로망의 정확한 ZIP 내부 경로")
+    parser.add_argument("--original", type=Path, help="공식 ZIP과 대조할 압축 해제본")
     args = parser.parse_args()
+    if args.original and not (args.archive and args.member):
+        parser.error("--original에는 --archive와 --member가 필요합니다.")
     check_data()
     if args.archive:
         with ZipFile(args.archive) as archive:
@@ -200,13 +216,15 @@ def main():
                     if not m.is_dir():
                         print(m.filename, m.file_size)
                 return
-            info = archive.getinfo(args.member)
-            if info.file_size > 256 * 1024 * 1024 or "2024" not in args.member:
-                raise ValueError("2024년 기준 도로망 파일을 선택하세요.")
-            data = archive.read(info)
+            data = baseline_bytes(archive, args.member, args.original)
         digest = sha256(data).hexdigest()
-        graph = parse_emme(data.decode("cp949", errors="replace"))
-        save_network(graph, digest)
+        graph = parse_emme(data.decode("cp949"))
+        if FILE.exists():
+            with FILE.open(encoding="utf-8") as src:
+                if json.loads(next(src))["sha256"] != digest or read_network()[0] != graph:
+                    raise ValueError("기존 학습망과 원본이 다릅니다. 기존 파일은 유지합니다.")
+        else:
+            save_network(graph, digest)
     validate_network()
 
 

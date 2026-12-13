@@ -9,7 +9,7 @@ from random import Random
 import re
 from struct import unpack_from
 from urllib.request import Request, urlopen
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from generate import DATA, ROOT, SYSTEM
 
@@ -17,7 +17,22 @@ SOURCE = "https://www.its.go.kr/opendata/nodelinkFileSDownload/DF_223/0"
 NAMES = {"its": "its-20261201-pairs.jsonl", "ktdb": "ktdb-pairs.jsonl"}
 
 
+def local_archive(folder, sizes=(168648557, 340404616)):
+    """고정 버전의 DBF 두 개만 메모리에서 묶는다. 도형은 포함하지 않는다."""
+    buf = io.BytesIO()
+    with ZipFile(buf, "w", ZIP_DEFLATED, compresslevel=1) as z:
+        for name, size in zip(("MOCT_NODE.dbf", "MOCT_LINK.dbf"), sizes, strict=True):
+            path = folder / name
+            if path.resolve() != path or path.stat().st_size != size:
+                raise ValueError("표준노드링크 원본 확인 필요")
+            z.write(path, name)
+    return buf.getvalue()
+
+
 def its_archive():
+    folder = ROOT / "[2026-12-01]NODELINKDATA"
+    if folder.is_dir():
+        return local_archive(folder)
     # 국가교통정보센터 2026-12-01 전국 표준노드링크. 원본은 메모리에서만 읽는다.
     req = Request(SOURCE, headers={"Referer": "https://www.its.go.kr/nodelink/nodelinkRef"})
     with urlopen(req, timeout=180) as response:

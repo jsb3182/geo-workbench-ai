@@ -1,5 +1,10 @@
 """KTDB 기준망 적재, 방향, 실제 경로 기반 학습 분리를 검증한다."""
 import unittest
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+from ktdb import baseline_bytes
 from ktdb import parse_emme, shortest, split_routes, route_questions
 
 EXAMPLE = """t nodes
@@ -20,6 +25,22 @@ a 100300 100400 .25 c 107 2 3
 
 
 class KTDBTest(unittest.TestCase):
+    def test_year_and_copy(self):
+        with ZipFile(BytesIO(), "w") as archive, TemporaryDirectory() as temp:
+            raw = EXAMPLE.encode()
+            name = "2024-2035/2024_JUNKUK_도로.in"
+            planned = "2024-2035/2030_JUNKUK_도로.in"
+            archive.writestr(name, raw)
+            archive.writestr(planned, raw)
+            copy = Path(temp) / "2024_JUNKUK_도로.in"
+            copy.write_bytes(raw)
+            self.assertEqual(baseline_bytes(archive, name, copy), raw)
+            with self.assertRaises(ValueError):
+                baseline_bytes(archive, planned)
+            copy.write_bytes(raw.replace(b"100200", b"100210"))
+            with self.assertRaises(ValueError):
+                baseline_bytes(archive, name, copy)
+
     def test_direction(self):
         graph = parse_emme(EXAMPLE)
         self.assertNotIn("1", graph)

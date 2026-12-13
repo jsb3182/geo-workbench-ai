@@ -1,6 +1,8 @@
 """이 PC의 브라우저에만 최단거리 도구 인자를 반환하는 로컬 추론기."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import csv
 import json
+from traffic import context
 import os
 import re
 from threading import Lock
@@ -12,7 +14,7 @@ from ktdb import FILE as KTDB_NETWORK
 from train_lora import load_model, model_output, prompt
 
 HOST, PORT = "127.0.0.1", 18762
-TAG = "v0.4.0"
+TAG = "v0.4.1"
 ORIGINS = {"https://geo-workbench-33r.pages.dev", "http://127.0.0.1:5179"}
 BUSY = Lock()
 
@@ -86,7 +88,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def accept_origin(self):
-        if self.path not in {"/route-intent", "/road-network", "/ktdb-info", "/ktdb-route"} or not allowed(self.headers.get("Host"), self.headers.get("Origin")):
+        if self.path not in {"/route-intent", "/road-network", "/ktdb-info", "/ktdb-route", "/road-context"} or not allowed(self.headers.get("Host"), self.headers.get("Origin")):
             self.send_error(403)
             return False
         return True
@@ -123,6 +125,14 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 2048:
                 return self.respond(413)
             body = self.rfile.read(size)
+            if self.path == "/road-context":
+                try:
+                    result = context(json.loads(body))
+                except BlockingIOError:
+                    return self.respond(429)
+                except (OSError, csv.Error):
+                    return self.respond(502)
+                return self.respond(200, result)
             if self.path == "/ktdb-info":
                 if body != b"{}":
                     return self.respond(400)
