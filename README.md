@@ -36,6 +36,10 @@ python collect.py --check
 | `legal.jsonl` | [행정안전부 행정표준코드](https://www.code.go.kr/stdcode/regCodeL.do)에서 존재하는 코드와 명칭을 이용해 문답 합성 | 같은 마지막 지역명은 한 분할에만 두고 중복 명칭에는 추가 질문을 만든다. 현행 주소 조회는 최신 원문을 우선한다. |
 | `places.jsonl` | [GeoNames 한국 자료](https://www.geonames.org/export/)에서 한글 지명, 분류, 식별자와 갱신일 발췌. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 좌표는 제외한다. `reference`로 분리한 지명 사전이며 같은 이름이 여러 장소를 가리킬 수 있다. |
 
+## 필지 분석 모델
+
+[학습 코드와 평가 기록](TRAINING.md#spatial)에서 법정동 자료 수집, 분할, Qwen 4B 학습과 실행 방법을 확인할 수 있다. 기본 공개 분석은 브라우저만 사용한다. 이 PC의 Qwen을 선택하면 필지 질의에 v0.5.0, 최단거리 질의에 v0.4.1을 적용한다. 파일과 도형은 로컬 모델에 보내지 않는다.
+
 ## AI Hub 주소 자료의 국내 변환
 
 한국지능정보사회진흥원 사업 결과물인 [AI Hub 주소 음성 데이터](https://www.aihub.or.kr/aihubdata/data/view.do?aihubDataSe=realm&currMenu=115&dataSetSn=71556&topMenu=100)는 별도 이용 신청과 승인이 필요하다. 이용 서약에 따라 승인된 국내 학습 환경에서만 처리한다. 외부 API, 공개 저장소 및 웹 검색용 색인에 넣지 않는다. 개인정보 발견 시 이용을 중단하고 AI Hub 신고와 삭제 등 서약상 절차를 따른다.
