@@ -36,6 +36,10 @@ python collect.py --check
 | `legal.jsonl` | [행정안전부 행정표준코드](https://www.code.go.kr/stdcode/regCodeL.do)에서 존재하는 코드와 명칭을 이용해 문답 합성 | 같은 마지막 지역명은 한 분할에만 두고 중복 명칭에는 추가 질문을 만든다. 현행 주소 조회는 최신 원문을 우선한다. |
 | `places.jsonl` | [GeoNames 한국 자료](https://www.geonames.org/export/)에서 한글 지명, 분류, 식별자와 갱신일 발췌. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | 좌표는 제외한다. `reference`로 분리한 지명 사전이며 같은 이름이 여러 장소를 가리킬 수 있다. |
 
+## OpenMausBot 연결
+
+[두 도구의 등록·사용·검증 방법](OPENMAUSBOT.md)을 참고한다. 경로용 v0.4.1과 필지용 v0.5.0 어댑터로 한국어 질문을 해석한다. 로컬 표준 입출력으로 조건만 반환한다. 공개 웹의 기존 동작과 독립적으로 사용할 수 있다.
+
 ## 필지 분석 모델
 
 [학습 코드와 평가 기록](TRAINING.md#spatial)에서 법정동 자료 수집, 분할, Qwen 4B 학습과 실행 방법을 확인할 수 있다. 기본 공개 분석은 브라우저만 사용한다. 이 PC의 Qwen을 선택하면 필지 질의에 v0.5.0, 최단거리 질의에 v0.4.1을 적용한다. 파일과 도형은 로컬 모델에 보내지 않는다.
