@@ -126,8 +126,9 @@ def check_adapter(table, tag, *, safety=False):
     tokenizer.padding_side = "left"
     model.generation_config.max_length = None
     if safety:
-        from test_mobility_safety import HELD_QUESTIONS as safety_questions
-        evaluate_questions(table, model, tokenizer, safety_questions, "독립 안전성·일상어 질문 60건")
+        from test_mobility_safety import HELD_QUESTIONS as safety_questions, FUTURE_QUESTIONS
+        evaluate_questions(table, model, tokenizer, safety_questions, "안전성·일상어 질문 60건")
+        evaluate_questions(table, model, tokenizer, FUTURE_QUESTIONS, "학습 종료 후 미래 표현 20건")
         return
     evaluate_questions(table, model, tokenizer, QUESTIONS, "주차별 변화 및 거절 25건")
     evaluate_questions(table, model, tokenizer, HELD_QUESTIONS, "추가 독립 문항 50건")

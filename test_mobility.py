@@ -13,6 +13,11 @@ import eval_tool_calling
 import train_lora
 
 
+def sample_keys():
+    return {(f"가상도 가온{chr(44032+i)}구", f"2026.{m:02}.{w}주차")
+            for i in range(60) for m in range(1, 13) for w in range(1, 5)}
+
+
 class MobilityTest(unittest.TestCase):
     def test_error_summary(self):
         from mobility_samples import HELD
@@ -25,14 +30,14 @@ class MobilityTest(unittest.TestCase):
         self.assertEqual(report("both", "", '{"tool":"refuse","arguments":{}}'), "both#? → refuse")
 
     def test_boundary_questions_are_new(self):
-        from mobility_samples import BOUNDARIES, HELD, TRAIN, WEEKLY
+        from mobility_samples import BOUNDARIES, CONVERSATION, HELD, TRAIN, WEEKLY
         from mobility_check import QUESTIONS
         from test_mobility_holdout import HELD_QUESTIONS, compact
         # 문장 부호·띄어쓰기를 지워도 기존 질문을 되풀이하지 않는다.
         old = {compact(q) for group in (TRAIN, WEEKLY) for cluster in group.values() for q in cluster}
         tests = {compact(q) for group in (HELD, QUESTIONS, HELD_QUESTIONS)
                  for cluster in group.values() for q in cluster}
-        for group in BOUNDARIES.values():
+        for group in (*BOUNDARIES.values(), *CONVERSATION.values()):
             for text in group:
                 x = compact(text)
                 self.assertTrue(x and x not in old, text)
@@ -42,19 +47,18 @@ class MobilityTest(unittest.TestCase):
                     self.assertLess(SequenceMatcher(None, x, y).ratio(), 0.72, text)
                 old.add(x)
 
-    def test_boundary_splits(self):
-        keys = {(f"가상도 가온{chr(44032+i)}구", f"2026.{m:02}.{w}주차")
-                for i in range(60) for m in range(1, 13) for w in range(1, 5)}
-        before, test = splits(keys, weekly=True)
-        after, held = splits(keys, weekly=True, boundaries=True)
+    def check_extension(self, options, flag, counts):
+        keys = sample_keys()
+        before, test = splits(keys, **options)
+        options[flag] = True
+        after, held = splits(keys, **options)
         self.assertEqual(held, test)
-        self.assertEqual(after, splits(keys, weekly=True, boundaries=True)[0])
+        self.assertEqual(after, splits(keys, **options)[0])
         self.assertEqual(len({r["messages"][1]["content"] for r in after}), len(after))
         keyed = {r["messages"][1]["content"]: r for r in after}
         for row in before:
             self.assertEqual(keyed.pop(row["messages"][1]["content"]), row)
-        self.assertEqual(Counter(r["category"] for r in keyed.values()),
-                         {"in": 64, "out": 64, "net": 64, "both": 64, "refuse": 512})
+        self.assertEqual(Counter(r["category"] for r in keyed.values()), counts)
         for row in keyed.values():
             label = row["category"]
             expected = (dict(tool="refuse", arguments={}) if label == "refuse"
@@ -64,8 +68,12 @@ class MobilityTest(unittest.TestCase):
             a, b = [{re.search(pattern, row["messages"][1]["content"])[0] for row in split}
                     for split in (after, held)]
             self.assertTrue(a and b and not a & b)
+
+    def test_boundary_splits(self):
+        self.check_extension({"weekly": True}, "boundaries",
+                             {"in": 64, "out": 64, "net": 64, "both": 64, "refuse": 512})
         with self.assertRaises(ValueError):
-            splits(keys, boundaries=True)
+            splits(sample_keys(), boundaries=True)
         with patch("sys.argv", ["도구", "--mobility", "--boundaries"]), redirect_stderr(StringIO()):
             with self.assertRaises(SystemExit) as error:
                 train_lora.main()
@@ -77,6 +85,16 @@ class MobilityTest(unittest.TestCase):
                 with self.assertRaises(SystemExit) as error:
                     module.main()
                 self.assertEqual(error.exception.code, 2)
+
+    def test_conversation_is_additive(self):
+        self.check_extension({"weekly": True, "boundaries": True}, "conversation",
+                             {"in": 96, "out": 144, "net": 144, "both": 96, "refuse": 288})
+        with self.assertRaises(ValueError):
+            splits(sample_keys(), weekly=True, conversation=True)
+        with patch("sys.argv", ["도구", "--mobility", "--conversation"]), redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit) as error:
+                train_lora.main()
+            self.assertEqual(error.exception.code, 2)
 
     def test_keys(self):
         record = ("가상도", "가온구", "2026.01.1주차")
@@ -91,8 +109,7 @@ class MobilityTest(unittest.TestCase):
                     read_keys(None)
 
     def test_splits(self):
-        keys = {(f"가상도 가온{chr(44032+i)}구", f"2026.{m:02}.{w}주차")
-                for i in range(60) for m in range(1, 13) for w in range(1, 5)}
+        keys = sample_keys()
         train, held = splits(keys)
         self.assertEqual([train, held], list(splits(set(reversed(sorted(keys))))))
         extra, same = splits(keys, weekly=True)

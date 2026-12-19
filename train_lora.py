@@ -21,7 +21,8 @@ def model_output(tag):
     return target
 
 
-def prepare(mixed=False, diverse=False, routes=False, *, mobility=False, weekly=False, boundaries=False):
+def prepare(mixed=False, diverse=False, routes=False, *, mobility=False, weekly=False,
+            boundaries=False, conversation=False):
     if (Path(os.environ.get("HF_HOME", "")).resolve() != ROOT / "cache"
             or OUTPUTS.resolve() != OUTPUTS or not OUTPUTS.is_dir()):
         raise SystemExit("같은 세션에서 scripts/init-data.ps1을 실행하세요.")
@@ -36,7 +37,7 @@ def prepare(mixed=False, diverse=False, routes=False, *, mobility=False, weekly=
         if mixed or diverse or routes:
             raise ValueError("이동 통계 학습은 다른 자료와 섞지 않습니다.")
         from mobility_samples import materialize
-        return materialize(weekly=weekly, boundaries=boundaries)
+        return materialize(weekly=weekly, boundaries=boundaries, conversation=conversation)
     train, test = load("train.jsonl"), load("eval.jsonl")
     validate(train, test)
     if mixed:
@@ -110,7 +111,10 @@ def main():
     parser.add_argument("--mobility", action="store_true", help="로컬 이동 통계 도구 선택만 별도 학습")
     parser.add_argument("--weekly", action="store_true", help="이동량 주간 변화와 거절 문형 보강")
     parser.add_argument("--boundaries", action="store_true", help="실측 통계 조회와 예측·조작 등 거절 문항 추가")
+    parser.add_argument("--conversation", action="store_true", help="완곡한 거절 요청 및 일상 말투의 지표 조회 문형 추가")
     args = parser.parse_args()
+    if args.conversation and not args.boundaries:
+        parser.error("--conversation은 --mobility --weekly --boundaries와 함께 사용하세요.")
     if args.boundaries and not args.weekly:
         parser.error("--boundaries는 --mobility --weekly와 함께 사용하세요.")
     if args.weekly and not args.mobility:
@@ -121,7 +125,7 @@ def main():
         parser.error("KTDB 전용 학습·평가와 타 도로 표본을 섞지 마세요.")
     output = model_output(args.tag)
     train, test = prepare(args.mixed, args.diverse, args.routes, mobility=args.mobility,
-                          weekly=args.weekly, boundaries=args.boundaries)
+                          weekly=args.weekly, boundaries=args.boundaries, conversation=args.conversation)
     if args.road_pairs:
         from road_pairs import load_pairs
         fit, held = load_pairs(args.road_pairs)

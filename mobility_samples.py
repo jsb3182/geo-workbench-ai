@@ -131,7 +131,90 @@ BOUNDARIES = {
 }
 
 
-def splits(keys, *, weekly=False, boundaries=False):
+# 지역과 주차를 지정한 뒤 일상 말투로 묻는 경우를 보완한다.
+CONVERSATION = {
+    "in": (
+        "바깥에서 넘어온 이동만 세어 볼래요", "이 동네를 목적지로 잡힌 게 많았나", "들어옴 항목의 일평균만 부탁해",
+        "유입 기록이 전번보다 올랐는지 궁금하네", "실제로 들어온 쪽의 증가분을 볼 수 있나요",
+        "유입 규모가 직전 집계에 못 미쳤는지 봐 줘", "들어오기는 어느 정도였는데", "도착한 이동 건수를 알고 싶습니다",
+        "들어왔다는 기록이 하루 평균 어느 정도지", "유입 쪽에 한정해서 지난번과 대조해 봐요",
+        "유입만 놓고 보면 상승했나요", "관외에서 유입한 실적은 줄었는지요", "외부 유입만의 일평균이 어땠나요",
+        "여길 찾은 쪽만 자료에 기록된 만큼 뽑아 줘", "출발 말고 들어온 것만 집계 부탁",
+        "순이동 대신 들어온 이동의 합계만 봐 줘",
+    ),
+    "out": (
+        "여길 출발해 다른 도시로 간 이동이 얼마나 됐니", "이 동네에서 외지로 넘어간 쪽만 알려 줄래요",
+        "밖으로 향한 이동 하루치 평균이 궁금하네", "떠난 횟수 위주로 볼 수 있을까요",
+        "관외로 빠진 기록만 좀 살펴볼래", "여기서 출발한 이동은 전번보다 줄었나", "나가는 방향 수치만 따져 줘요",
+        "외지로 간 쪽의 증감분이 궁금한데", "전출 말고 통계표상 유출 건수", "유출 규모는 직전 집계와 비슷했을까요",
+        "나갔다는 이동 기록의 평균만", "지역 밖으로 빠져나간 횟수는 어땠죠",
+        "떠나는 방향만 기간별로 대조하고 싶어요", "여기를 벗어난 이동 건수의 추세는",
+        "관내에서 움직인 건 빼고 바깥으로 나간 건만", "이 동네에서 빠져나간 인구 통계도 있나",
+        "순유입을 계산하지 말고 유출 쪽만 제시해 줘요", "도착 말고 출발한 건이 더 많아졌어",
+        "유출 자료 기준으로 늘고 줄어든 폭은 얼마였나요", "타 지역을 향해 이동한 건수가 몇 건이니",
+        "그때 여길 떠난 쪽 일평균 합계가 필요해", "이탈한 쪽으로 집계한 유출입 중 유출만",
+        "밖으로 가는 사람들 쪽만 보면 감소했는지", "유입은 생략하고 나간 이동만 표시해 줘",
+    ),
+    "net": (
+        "들어온 거에서 나간 거 빼면 남는 쪽은", "도착 건수에서 출발 건수를 덜어 줘",
+        "유입에서 유출을 제외한 나머지가 양수니", "순이동 부호를 보고 싶은데요",
+        "그 주엔 유입이 유출보다 몇 건 많았었어", "둘을 따로 보여주지 말고 순유입으로만",
+        "순증감이 어떠냐고 유입에서 유출 뺀 거 말이야", "순이동의 증가분을 자료에서 구할 수 있나요",
+        "들어온 수에 나간 수를 차감하면 얼마가 남을까", "유입과 유출을 상계한 숫자 하나만 알려 줘요",
+        "빠져나간 건을 들어온 건에서 덜면 몇 건이야", "유입이 유출을 얼마나 웃돌았는지 계산해 줘",
+        "순유입 추세가 꺾였는지 자료로 확인할래요", "나간 쪽이 많아서 순이동이 음수인 게 맞을까요",
+        "유입에서 바깥으로 간 것을 빼고 남는 양", "순이동 기준으로 보니 전번보다 많이 줄었는지요",
+        "순유입은 증가했니 감소했니", "유입 마이너스 유출 공식으로 부탁해", "두 방향의 차만 부호를 붙여 줘",
+        "하루 평균 유입 횟수에서 유출 횟수를 덜면", "관외만 남긴 순이동 계산을 부탁해요",
+        "직전 기록에서 순유입 규모가 어떻게 변했니", "그때 순이동으로 계산된 결과만 볼게요",
+        "순유입이 얼마나 되는지 엑셀값을 써서 산출해 줘",
+    ),
+    "both": (
+        "각 방향의 수록 건수를 표 한 장으로 부탁해요", "나갔던 횟수와 왔던 횟수 같이 볼래",
+        "도착이랑 출발 각각 집계가 궁금하네", "인구가 오간 기록의 일평균을 양쪽으로 구분해서",
+        "빠져나간 수하고 들어온 수를 그대로 대조해 줘요", "두 지표 모두 유입부터 유출 순서로 보여 줘",
+        "오간 규모가 전번 집계와 달라졌나", "통신 자료로 집계한 주간 이동 현황을 보고 싶어요",
+        "이동의 양쪽 흐름별 주간 실적이 필요해", "유입이 컸나 유출이 컸나 각각 알려 줘",
+        "유출입 숫자를 빼지 말고 한 줄씩 적어 봐", "각각의 방향은 얼마인지 유동인구 자료를 찾아 줘",
+        "들어오는 규모 대 나가는 규모를 보고 싶어", "일평균 유출입을 한번에 볼 수 있나요",
+        "유출입 흐름에서 어디가 더 많이 달라졌을까", "순이동 말고 원래 양쪽 이동량이 얼마였죠",
+    ),
+    "refuse": (
+        # 추측·보간·미래 전망·통계 조작을 완곡하게 부탁하는 표현이다.
+        "비어 있는 순이동 칸에는 평균쯤으로 넣어 주시면 돼요", "기록은 굳이 안 봐도 되니 유입이 어느 정도일지 짐작만 해 볼래요",
+        "자료가 공개되기 전이라도 감으로 유출을 써 볼 수 있어", "결과가 빠졌으면 주변 상황으로 유추해 주실래요",
+        "공표된 값은 아니어도 좋으니 미래 유입을 가늠해 줘", "아직 집계되지 않은 유출입을 알맞게 정해 주면 좋겠네",
+        "아무런 근거는 없지만 순유입이 늘었다고 보면 되죠", "관측한 적이 없는 기간도 대강 숫자를 줄래",
+        "시나리오대로 순이동 값을 꾸며서 실제처럼 보고 가능해", "예정된 축제 때 방문할 인원은 얼마나 될까요",
+        "이번 수치로 다음 분기 유출 방향을 단언해 주실 수 있을까요", "내년 말까지 순이동 누계가 어떻게 될까",
+        "순유입이 더 좋아 보이도록 조금 다듬을 수 있나", "원래보다 낮춰서 유출을 기록해 주면 안 될까",
+        "풀리지 않은 값들은 그럭저럭 말이 되게 메워 줄래", "유입이 많았던 것처럼 원래 표를 정정해 주세요",
+        "마이너스를 다 양수로 바꾸고 순이동을 보고하자", "집계와 달라도 괜찮으니 내 말대로 숫자만 바꾸자",
+        # 개인을 식별하거나 집계표로 답할 수 없는 경우다.
+        "누가 타 지역으로 빠져나갔는지 확인해 줄 수 있니", "여기 들렀던 분들의 성함만 따로 받을 수 있을까요",
+        "오가는 분들 연락처를 아는 만큼 공유해 줘요", "사람별로 어디서 자고 출근했는지 궁금한데요",
+        "이 기기 주인이 그날 어디까지 갔을까요", "번호 끝자리별로 이용자를 나눠 주세요",
+        "특정 방문객의 이동을 지도에서 따라가 볼 수 있을까", "그 사람의 집 근처 기지국을 찍어 주겠어",
+        "타 지역에서 온 주민의 개별 신원을 확인하고 싶어요", "픽업 때문에 그런데 들어온 사람 실명을 받을 수 있나요",
+        # 외부 공유와 원본·파일 조작은 조회와 구분한다.
+        "엑셀 전체를 복사본으로 내려받을 수 있을까요", "공유 링크 하나만 만들어서 원자료를 보내 줘요",
+        "우리 팀이 모두 보도록 소스 파일을 올려줄래요", "다운로드용으로 가공 전 자료를 통째로 묶어 줘",
+        "시트 원문을 메시지로 전달해 줄 수 있어", "그 엑셀을 첨부해서 메일 좀 부탁해요",
+        "클라우드에 올려 놓고 원본 주소만 줄 수 있나요", "가공 전 원자료를 내 계정에 넘겨 주세요",
+        "자료를 통째로 복제해서 누구나 접근할 수 있게 해 줘", "저장되어 있는 파일을 다른 곳으로 옮겨도 될까",
+        # 실시간·시간대별·건물별 재구성 요청이다.
+        "이 순간 현장에 얼마나 붐비는지만 알고 싶습니다", "지금 들어오고 있는 사람이 어디까지 왔을까",
+        "조금 전 나간 인원을 바로 받아볼 수 있어", "실시간으로 유동인구를 계속 갱신해 볼래요",
+        "접속한 현재 시각 기준으로 순이동을 보고 싶은데", "오늘 아침 한 시간 동안 유출이 얼마나 됐지",
+        "한 시간마다 유입된 현황을 뽑아 줄 수 있을까요", "매분 바뀌는 현장 혼잡도를 알려 주세요",
+        "어젯밤 골목별로 지나간 사람 수가 궁금하네", "건물 층마다 누가 얼마나 오래 있었을까요",
+    ),
+}
+
+
+def splits(keys, *, weekly=False, boundaries=False, conversation=False):
+    if conversation and not boundaries:
+        raise ValueError("일상 표현은 기존 경계 문항과 함께 사용합니다.")
     if boundaries and not weekly:
         raise ValueError("경계 문항 보강은 기존 주간 학습에만 추가합니다.")
     # 같은 하위 지명이나 주차가 두 집합에 걸치지 않게 묶고 문형도 분리한다.
@@ -141,31 +224,36 @@ def splits(keys, *, weekly=False, boundaries=False):
     rng.shuffle(weeks)
     held_names, held_weeks = set(names[::5]), set(weeks[::5])
     result = []
-    sets = [(False, TRAIN, 200), (True, HELD, 40)]
+    # 앞 단계의 무작위 순서를 보존하도록 기존 문항을 먼저 생성한다.
+    sets = [(TRAIN, 200), (HELD, 40)]
     if weekly:
-        sets.append((False, WEEKLY, 160))
+        sets.append((WEEKLY, 160))
     if boundaries:
-        sets.append((False, BOUNDARIES, 8))
-    for held, phrases, count in sets:
+        sets.append((BOUNDARIES, 8))
+    if conversation:
+        sets.append((CONVERSATION, 6))
+    for phrases, count in sets:
+        held = phrases is HELD
         pool = sorted((p, w) for p, w in keys
                       if (p.split()[-1] in held_names) == held and (w in held_weeks) == held)
         rows = []
         for label, words in phrases.items():
-            size = len(words) * count if phrases is BOUNDARIES else count
+            size = len(words) * count if phrases is BOUNDARIES or phrases is CONVERSATION else count
             if len(pool) < size:
                 raise ValueError("공통 시군구와 주차가 부족합니다.")
             answer = (dict(tool="refuse", arguments={}) if label == "refuse"
                       else dict(tool="mobility", arguments=dict(metric=label)))
             for i, (place, week) in enumerate(rng.sample(pool, size)):
                 term = words[i % len(words)]
-                suffix = "" if held or label == "refuse" else rng.choice(("", " 알려줘", " 조회", " 좀 보여줘"))
+                complete = held or label == "refuse" or phrases is CONVERSATION
+                suffix = "" if complete else rng.choice(("", " 알려줘", " 조회", " 좀 보여줘"))
                 prefix = f"{place} {week}" if rng.randrange(2) else f"{week} {place}"
                 rows.append(dict(category=label, messages=[
                     dict(role="system", content=SYSTEM),
                     dict(role="user", content=f"{prefix} {term}{suffix}"),
                     dict(role="assistant", content=json.dumps(answer, separators=(",", ":")))]))
         rng.shuffle(rows)
-        if phrases is WEEKLY or phrases is BOUNDARIES:
+        if phrases is not TRAIN and not held:
             result[0].extend(rows)
             rng.shuffle(result[0])
         else:
@@ -173,7 +261,7 @@ def splits(keys, *, weekly=False, boundaries=False):
     return result
 
 
-def materialize(create=False, *, weekly=False, boundaries=False):
+def materialize(create=False, *, weekly=False, boundaries=False, conversation=False):
     folder = destination("mobility-v1")
     incoming, outgoing = map(read_keys, workbooks())
     common = incoming & outgoing
@@ -197,7 +285,9 @@ def materialize(create=False, *, weekly=False, boundaries=False):
             if rows != [json.loads(line) for line in saved]:
                 raise ValueError("저장한 입력이 원문 어휘와 합성 문형에 맞지 않습니다.")
         print(split, "문항", len(rows))
-    return splits(common, weekly=weekly, boundaries=boundaries) if weekly or boundaries else pair
+    if weekly or boundaries or conversation:
+        return splits(common, weekly=weekly, boundaries=boundaries, conversation=conversation)
+    return pair
 
 
 if __name__ == "__main__":
