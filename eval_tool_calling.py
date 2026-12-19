@@ -14,6 +14,18 @@ def score(expected, text):
     return isinstance(result, dict) and expected["tool"] == result.get("tool"), expected == result
 
 
+def mobility_error(category, question, answer):
+    """지역·주차·질문·생성문은 출력하지 않고 고정 평가 문형 번호와 도구만 남긴다."""
+    from mobility_check import parse_tool
+    from mobility_samples import HELD
+    index = next((i for i, term in enumerate(HELD[category], 1) if term in question), "?")
+    choice = parse_tool(answer)
+    if choice is None:
+        refused = score({"tool": "refuse", "arguments": {}}, answer)[1]
+        choice = "refuse" if refused else "other"
+    return f"{category}#{index} → {choice}"
+
+
 def evaluate(model, tokenizer, rows, batch, label, *, mobility=False):
     import torch
 
@@ -22,6 +34,7 @@ def evaluate(model, tokenizer, rows, batch, label, *, mobility=False):
     model.generation_config.max_length = None
     tokenizer.padding_side = "left"
     correct, counts = Counter(), Counter()
+    errors = Counter()
     samples = [(row["category"], prompt(tokenizer, row["messages"]),
                 json.loads(row["messages"][-1]["content"])) for row in rows]
     samples.sort(key=lambda x: (x[0], len(x[1])))
@@ -33,7 +46,7 @@ def evaluate(model, tokenizer, rows, batch, label, *, mobility=False):
             result = model.generate(**inputs, max_new_tokens=40 if mobility else 112, do_sample=False,
                                     pad_token_id=tokenizer.pad_token_id)
         texts = tokenizer.batch_decode(result[:, inputs["input_ids"].shape[1]:], skip_special_tokens=True)
-        for (category, _, expected), answer in zip(chunk, texts, strict=True):
+        for (category, question, expected), answer in zip(chunk, texts, strict=True):
             if mobility:
                 counts["no_digits"] += 1
                 correct["no_digits"] += not any(c.isdigit() for c in answer)
@@ -45,6 +58,8 @@ def evaluate(model, tokenizer, rows, batch, label, *, mobility=False):
                     pass
             else:
                 tool, exact = score(expected, answer)
+                if mobility and not exact:
+                    errors[mobility_error(category, question, answer)] += 1
                 for key, value in [("tool", tool), ("exact", exact), (category, exact)]:
                     correct[key] += value
                     counts[key] += 1
@@ -52,6 +67,8 @@ def evaluate(model, tokenizer, rows, batch, label, *, mobility=False):
             print(label, "채점", offset + len(chunk), "/", len(samples), flush=True)
     summary = {k: [correct[k], n] for k, n in sorted(counts.items())}
     print(label, json.dumps(summary), flush=True)
+    if errors:
+        print(label, "오답 문형별 건수", dict(errors), flush=True)
     return summary
 
 

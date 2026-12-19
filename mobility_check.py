@@ -113,7 +113,7 @@ def check_table(table):
     return checked
 
 
-def check_adapter(table, tag):
+def check_adapter(table, tag, *, safety=False):
     from train_lora import load_model, model_output, prepare
     prepare(mobility=True)
     path = model_output(tag) / "adapter"
@@ -125,6 +125,11 @@ def check_adapter(table, tag):
     model = PeftModel.from_pretrained(base, str(path), local_files_only=True).eval()
     tokenizer.padding_side = "left"
     model.generation_config.max_length = None
+    if safety:
+        from test_mobility_safety import HELD_QUESTIONS as safety_questions, FUTURE_QUESTIONS
+        evaluate_questions(table, model, tokenizer, safety_questions, "안전성·일상어 질문 60건")
+        evaluate_questions(table, model, tokenizer, FUTURE_QUESTIONS, "학습 종료 후 미래 표현 20건")
+        return
     evaluate_questions(table, model, tokenizer, QUESTIONS, "주차별 변화 및 거절 25건")
     evaluate_questions(table, model, tokenizer, HELD_QUESTIONS, "추가 독립 문항 50건")
 
@@ -162,8 +167,11 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", help="지정한 어댑터로 일상 질문도 평가")
+    parser.add_argument("--safety", action="store_true", help="66단계 독립 문항만 별도로 평가")
     args = parser.parse_args()
+    if args.safety and not args.tag:
+        parser.error("--safety에는 평가할 --tag가 필요합니다.")
     data = Table(*(read_rows(f) for f in workbooks()))
     print("양쪽 수치와 직전 수록 주차를 모두 비교한 행", check_table(data))
     if args.tag:
-        check_adapter(data, args.tag)
+        check_adapter(data, args.tag, safety=args.safety)
