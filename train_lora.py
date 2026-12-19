@@ -21,7 +21,7 @@ def model_output(tag):
     return target
 
 
-def prepare(mixed=False, diverse=False, routes=False, *, mobility=False):
+def prepare(mixed=False, diverse=False, routes=False, *, mobility=False, weekly=False):
     if (Path(os.environ.get("HF_HOME", "")).resolve() != ROOT / "cache"
             or OUTPUTS.resolve() != OUTPUTS or not OUTPUTS.is_dir()):
         raise SystemExit("같은 세션에서 scripts/init-data.ps1을 실행하세요.")
@@ -36,7 +36,7 @@ def prepare(mixed=False, diverse=False, routes=False, *, mobility=False):
         if mixed or diverse or routes:
             raise ValueError("이동 통계 학습은 다른 자료와 섞지 않습니다.")
         from mobility_samples import materialize
-        return materialize()
+        return materialize(weekly=weekly)
     train, test = load("train.jsonl"), load("eval.jsonl")
     validate(train, test)
     if mixed:
@@ -108,13 +108,16 @@ def main():
     parser.add_argument("--ktdb", choices=["report", "national"], help="KTDB 통행거리 표 또는 표와 전국 도로망")
     parser.add_argument("--spatial", action="store_true", help="법정동 기반 조건별 필지 분석과 거절 예제 추가")
     parser.add_argument("--mobility", action="store_true", help="로컬 이동 통계 도구 선택만 별도 학습")
+    parser.add_argument("--weekly", action="store_true", help="이동량 주간 변화와 거절 문형 보강")
     args = parser.parse_args()
+    if args.weekly and not args.mobility:
+        parser.error("--weekly는 --mobility와 함께 사용하세요.")
     if args.mobility and any((args.mixed, args.diverse, args.routes, args.road_pairs, args.ktdb, args.spatial)):
         parser.error("--mobility는 다른 학습 자료와 함께 쓸 수 없습니다.")
     if args.ktdb and args.road_pairs:
         parser.error("KTDB 전용 학습·평가와 타 도로 표본을 섞지 마세요.")
     output = model_output(args.tag)
-    train, test = prepare(args.mixed, args.diverse, args.routes, mobility=args.mobility)
+    train, test = prepare(args.mixed, args.diverse, args.routes, mobility=args.mobility, weekly=args.weekly)
     if args.road_pairs:
         from road_pairs import load_pairs
         fit, held = load_pairs(args.road_pairs)

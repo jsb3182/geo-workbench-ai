@@ -114,21 +114,29 @@ def check_table(table):
 
 
 def check_adapter(table, tag):
-    from train_lora import load_model, model_output, prepare, prompt
+    from train_lora import load_model, model_output, prepare
     prepare(mobility=True)
     path = model_output(tag) / "adapter"
     if path.resolve() != path or not (path / "adapter_model.safetensors").is_file():
         raise ValueError("이동량 어댑터 확인 필요")
-    import torch
+    from test_mobility_holdout import HELD_QUESTIONS
     from peft import PeftModel
     base, tokenizer = load_model("peft")
     model = PeftModel.from_pretrained(base, str(path), local_files_only=True).eval()
     tokenizer.padding_side = "left"
+    model.generation_config.max_length = None
+    evaluate_questions(table, model, tokenizer, QUESTIONS, "주차별 변화 및 거절 25건")
+    evaluate_questions(table, model, tokenizer, HELD_QUESTIONS, "추가 독립 문항 50건")
+
+
+def evaluate_questions(table, model, tokenizer, questions, label):
+    import torch
+    from train_lora import prompt
     choices = sorted(key for key, row in table.rows.items() if None not in row and
                      None not in table.rows.get((key[0], table.previous.get(key[1])), (None,)))
     rng = Random(651)
     correct = Counter()
-    for metric, phrases in QUESTIONS.items():
+    for metric, phrases in questions.items():
         # 평가가 제공하는 지역·주차는 고정한다. 자유 입력의 지명 추출 점수로 쓰지 않는다.
         keys = rng.sample(choices, len(phrases))
         queries = [f"{p} {w} {q}" for (p, w), q in zip(keys, phrases)]
@@ -147,7 +155,7 @@ def check_adapter(table, tag):
             elif parse_tool(text) == metric:
                 result = table.lookup(*key, metric, external=external_only(question))
                 correct[metric] += all(change is not None for value, change in result.values())
-    print("주차별 변화 및 거절 독립 문항", {k: (correct[k], len(v)) for k, v in QUESTIONS.items()})
+    print(label, {k: (correct[k], len(v)) for k, v in questions.items()})
 
 
 if __name__ == "__main__":

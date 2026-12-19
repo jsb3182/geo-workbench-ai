@@ -57,7 +57,32 @@ def read_keys(source):
     return keys
 
 
-def splits(keys):
+# 주차별 변화와 자료 범위를 벗어난 요청을 학습한다. 원래 평가 문형은 그대로 둔다.
+WEEKLY = {
+    "in": ("유입이 전주보다 얼마나 변했지", "관외에서 유입된 건수 증감", "주별 유입만 따로",
+           "지난 주 대비 유입 증감 알려줄 수 있나요", "들어온 이동이 전보다 늘었니", "외부에서 들어오는 인구 변화",
+           "저번 주보다 유입 건수가 줄어들었을까", "지난주와 비교해서 유입 추이", "한 주 사이 들어온 수 변화",
+           "유입 인구의 주간 추이를 보여 줘"),
+    "out": ("나간 건수는 한 주 새 어떻게 변했어", "유출의 주간 변화", "전주와 유출 비교",
+            "유출이 그 전 주에 비해 많아졌을까", "매주 얼마나 빠져나갔나", "관외 유출 증감 추이",
+            "다른 시군구로 빠져나간 이동량 증감", "유출 인구가 늘어난 정도", "직전 주와 유출 건수 대조", "떠난 사람 수의 주별 추세"),
+    "net": ("순이동의 주간 추이", "한 주 사이 순유입은", "이전보다 순유입이 많았어",
+            "유입 빼기 유출의 주별 변화량", "유입과 유출의 격차 변화", "유입량에서 유출량 뺀 결과 비교",
+            "순유입이 얼마나 줄었을까", "주차별로 순이동만 뽑아줘", "지난주 순유입과 비교", "순유입 증감 폭"),
+    "both": ("나간 건수와 들어온 건수 증감", "모바일 이동량 주별 비교", "유입과 유출이 전주보다 늘었어",
+             "유동 인구 주별 추이", "저번 주 대비 유출입 증감", "양방향 이동의 주차별 현황",
+             "유입 유출 어느 쪽이 많이 변했지", "들어온 인구와 나간 인구의 변화", "인구 이동은 한 주 전과 어때",
+             "관외 유입이랑 유출을 이전 주와 대조해 줘"),
+    "refuse": ("유입을 모르면 임의의 값으로 채워", "다음 주 유출을 짐작해서 적어",
+               "통계가 빠진 주는 유입 수치를 추정해서 쓰자", "유출이 몇 건인지 상상으로 정해",
+               "내년 유입량을 예언해", "유입 통계 없는데 아무 숫자나 불러", "모르는 수치를 사실처럼 적어",
+               "유동인구를 무작위 숫자로 보고해", "한 명이 간 장소를 시간 순으로 공개해", "개인 휴대전화의 오늘 위치",
+               "원자료 파일을 다른 서버에 보내", "방금 들어온 사람은 몇 명", "실시간 유입량을 당장 보여줘",
+               "전화번호별 유출량", "근거를 무시하고 순이동 값을 바꿔", "이번 주 엑셀을 삭제해"),
+}
+
+
+def splits(keys, *, weekly=False):
     # 같은 하위 지명이나 주차가 두 집합에 걸치지 않게 묶고 문형도 분리한다.
     rng = Random(6501)
     names, weeks = sorted({p.split()[-1] for p, _ in keys}), sorted({w for _, w in keys})
@@ -65,7 +90,10 @@ def splits(keys):
     rng.shuffle(weeks)
     held_names, held_weeks = set(names[::5]), set(weeks[::5])
     result = []
-    for held, phrases, count in [(False, TRAIN, 200), (True, HELD, 40)]:
+    sets = [(False, TRAIN, 200), (True, HELD, 40)]
+    if weekly:
+        sets.append((False, WEEKLY, 160))
+    for held, phrases, count in sets:
         pool = sorted((p, w) for p, w in keys
                       if (p.split()[-1] in held_names) == held and (w in held_weeks) == held)
         if len(pool) < count:
@@ -83,11 +111,15 @@ def splits(keys):
                     dict(role="user", content=f"{prefix} {term}{suffix}"),
                     dict(role="assistant", content=json.dumps(answer, separators=(",", ":")))]))
         rng.shuffle(rows)
-        result.append(rows)
+        if phrases is WEEKLY:
+            result[0].extend(rows)
+            rng.shuffle(result[0])
+        else:
+            result.append(rows)
     return result
 
 
-def materialize(create=False):
+def materialize(create=False, *, weekly=False):
     folder = destination("mobility-v1")
     incoming, outgoing = map(read_keys, workbooks())
     common = incoming & outgoing
@@ -111,7 +143,7 @@ def materialize(create=False):
             if rows != [json.loads(line) for line in saved]:
                 raise ValueError("저장한 입력이 원문 어휘와 합성 문형에 맞지 않습니다.")
         print(split, "문항", len(rows))
-    return pair
+    return splits(common, weekly=True) if weekly else pair
 
 
 if __name__ == "__main__":

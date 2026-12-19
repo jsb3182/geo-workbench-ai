@@ -37,6 +37,15 @@ class MobilityTest(unittest.TestCase):
                 for i in range(60) for m in range(1, 13) for w in range(1, 5)}
         train, held = splits(keys)
         self.assertEqual([train, held], list(splits(set(reversed(sorted(keys))))))
+        extra, same = splits(keys, weekly=True)
+        self.assertEqual(held, same)
+        self.assertEqual(len(extra), 1800)
+        self.assertEqual(extra, splits(keys, weekly=True)[0])
+        questions = {row["messages"][1]["content"] for row in extra}
+        self.assertEqual(len(questions), len(extra))
+        self.assertTrue({row["messages"][1]["content"] for row in train} <= questions)
+        for row in held:
+            self.assertNotIn(row["messages"][1]["content"], questions)
         for pattern in (r"가온.구", r"\d{4}\.\d{2}\.\d주차"):
             a, b = [{re.search(pattern, row["messages"][1]["content"])[0] for row in split}
                     for split in (train, held)]
