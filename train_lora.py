@@ -21,7 +21,7 @@ def model_output(tag):
     return target
 
 
-def prepare(mixed=False, diverse=False, routes=False):
+def prepare(mixed=False, diverse=False, routes=False, *, mobility=False):
     if (Path(os.environ.get("HF_HOME", "")).resolve() != ROOT / "cache"
             or OUTPUTS.resolve() != OUTPUTS or not OUTPUTS.is_dir()):
         raise SystemExit("같은 세션에서 scripts/init-data.ps1을 실행하세요.")
@@ -32,6 +32,11 @@ def prepare(mixed=False, diverse=False, routes=False):
                       HF_HUB_DISABLE_TELEMETRY="1", UNSLOTH_DISABLE_STATISTICS="1",
                       HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1", WANDB_DISABLED="true",
                       TOKENIZERS_PARALLELISM="false", HF_HUB_DISABLE_PROGRESS_BARS="1")
+    if mobility:
+        if mixed or diverse or routes:
+            raise ValueError("이동 통계 학습은 다른 자료와 섞지 않습니다.")
+        from mobility_samples import materialize
+        return materialize()
     train, test = load("train.jsonl"), load("eval.jsonl")
     validate(train, test)
     if mixed:
@@ -102,11 +107,14 @@ def main():
     parser.add_argument("--road-pairs", choices=["its", "ktdb"], help="별도로 수집한 노드 쌍")
     parser.add_argument("--ktdb", choices=["report", "national"], help="KTDB 통행거리 표 또는 표와 전국 도로망")
     parser.add_argument("--spatial", action="store_true", help="법정동 기반 조건별 필지 분석과 거절 예제 추가")
+    parser.add_argument("--mobility", action="store_true", help="로컬 이동 통계 도구 선택만 별도 학습")
     args = parser.parse_args()
+    if args.mobility and any((args.mixed, args.diverse, args.routes, args.road_pairs, args.ktdb, args.spatial)):
+        parser.error("--mobility는 다른 학습 자료와 함께 쓸 수 없습니다.")
     if args.ktdb and args.road_pairs:
         parser.error("KTDB 전용 학습·평가와 타 도로 표본을 섞지 마세요.")
     output = model_output(args.tag)
-    train, test = prepare(args.mixed, args.diverse, args.routes)
+    train, test = prepare(args.mixed, args.diverse, args.routes, mobility=args.mobility)
     if args.road_pairs:
         from road_pairs import load_pairs
         fit, held = load_pairs(args.road_pairs)
@@ -132,6 +140,10 @@ def main():
         return
     if output.exists():
         raise SystemExit("기존 체크포인트 보호를 위해 새 버전을 지정하세요.")
+    if args.mobility:
+        from shutil import disk_usage
+        if disk_usage(OUTPUTS).free < 2**30:
+            raise SystemExit("학습 전 E 드라이브에 여유 공간 1GiB 이상이 필요합니다.")
     import torch
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
         raise SystemExit("BF16 지원 로컬 CUDA GPU가 필요합니다.")

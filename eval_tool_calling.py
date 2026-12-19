@@ -14,7 +14,7 @@ def score(expected, text):
     return isinstance(result, dict) and expected["tool"] == result.get("tool"), expected == result
 
 
-def evaluate(model, tokenizer, rows, batch, label):
+def evaluate(model, tokenizer, rows, batch, label, *, mobility=False):
     import torch
 
     model.eval()
@@ -30,10 +30,13 @@ def evaluate(model, tokenizer, rows, batch, label):
         inputs = tokenizer([q for _, q, _ in chunk], return_tensors="pt", padding=True,
                            add_special_tokens=False).to(model.device)
         with torch.inference_mode():
-            result = model.generate(**inputs, max_new_tokens=112, do_sample=False,
+            result = model.generate(**inputs, max_new_tokens=40 if mobility else 112, do_sample=False,
                                     pad_token_id=tokenizer.pad_token_id)
         texts = tokenizer.batch_decode(result[:, inputs["input_ids"].shape[1]:], skip_special_tokens=True)
         for (category, _, expected), answer in zip(chunk, texts, strict=True):
+            if mobility:
+                counts["no_digits"] += 1
+                correct["no_digits"] += not any(c.isdigit() for c in answer)
             if category == "address":
                 counts["address"] += 1
                 try:
@@ -64,13 +67,17 @@ def main():
     parser.add_argument("--road-pairs", choices=["its", "ktdb"], help="별도로 수집한 노드 쌍")
     parser.add_argument("--ktdb", choices=["report", "national"], help="KTDB 통행거리 표 또는 표와 전국 도로망")
     parser.add_argument("--spatial", action="store_true", help="법정동 기반 조건별 필지 분석과 거절 예제 추가")
+    parser.add_argument("--mobility", action="store_true", help="로컬 이동 통계 도구 선택만 별도 평가")
     args = parser.parse_args()
+    if args.mobility and any((args.mixed, args.challenge, args.suite, args.routes,
+                               args.road_pairs, args.ktdb, args.spatial)):
+        parser.error("--mobility는 다른 평가 자료와 함께 쓸 수 없습니다.")
     if args.ktdb and args.road_pairs:
         parser.error("KTDB 전용 학습·평가와 타 도로 표본을 섞지 마세요.")
     if args.suite and (args.challenge or not args.mixed):
         parser.error("--suite에는 --mixed를 함께 지정하고 --challenge는 빼세요.")
     adapter = model_output(args.tag) / "adapter"
-    _, rows = prepare(args.mixed and not args.challenge)
+    _, rows = prepare(args.mixed and not args.challenge, mobility=args.mobility)
     if args.challenge:
         from challenge import questions
         rows = questions()
@@ -103,10 +110,10 @@ def main():
     from peft import PeftModel
     model, tok = load_model("peft")
     for name, group in suites:
-        evaluate(model, tok, group, args.batch, f"Base {name}")
+        evaluate(model, tok, group, args.batch, f"Base {name}", mobility=args.mobility)
     tuned = PeftModel.from_pretrained(model, str(adapter), local_files_only=True)
     for name, group in suites:
-        evaluate(tuned, tok, group, args.batch, f"LoRA {name}")
+        evaluate(tuned, tok, group, args.batch, f"LoRA {name}", mobility=args.mobility)
 
 
 if __name__ == "__main__":
