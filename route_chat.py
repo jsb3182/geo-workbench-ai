@@ -5,6 +5,8 @@ import json
 from traffic import context
 import os
 import re
+import unicodedata
+from site_samples import SYSTEM as SITE_SYSTEM, TAG as SITE_TAG, parse_label
 from threading import Lock
 
 from generate import ROOT, SYSTEM
@@ -34,6 +36,14 @@ def parse_body(body):
     if re.search(r"[<>\x00-\x1f]|\d+\.\d+", question.replace("->", "")):
         raise ValueError
     return question.strip()
+
+
+def validate_site(question):
+    # 부지 모델에는 도구 선택에 필요한 문장만 보낸다. 수치·위치·인증 정보는 제외한다.
+    q = re.sub(r'[\s\u200b-\u200f\ufeff]', '', unicodedata.normalize('NFKC', question))
+    if not 3 <= len(q) <= 150 or len(question) > 150 or re.search(
+            r'[^가-힣a-zA-Z.!?,~…]|[a-zA-Z]{4}|전화|비번|연락처|인증|비밀|주소|좌표|위도|경도|이메일|전송|공유|추적', q):
+        raise ValueError
 
 
 def validate_result(question, result):
@@ -83,9 +93,11 @@ def validate_spatial(question, result):
     return args
 
 
-def choose_adapter(model, spatial):
+def choose_adapter(model, spatial, site=False):
     # 호출자는 추론이 끝날 때까지 BUSY 잠금을 유지한다. 필지 모델이 없으면 경로로 대체하지 않는다.
-    name = "spatial" if spatial else "default"
+    if site and spatial:
+        raise ValueError
+    name = "site" if site else "spatial" if spatial else "default"
     if name not in model.peft_config:
         raise ValueError
     model.set_adapter(name)
@@ -108,20 +120,28 @@ def load_inference():
         if weights.resolve() != weights:
             raise SystemExit("필지 모델 경로를 확인하세요.")
         model.load_adapter(str(extra), "spatial", local_files_only=True, is_trainable=False)
+    bundle = model_output(SITE_TAG) / "adapter"
+    site_weights = bundle / "adapter_model.safetensors"
+    if site_weights.is_file():
+        if site_weights.resolve() != site_weights:
+            raise SystemExit("부지 어댑터 경로를 확인하세요.")
+        model.load_adapter(str(bundle), "site", local_files_only=True, is_trainable=False)
     model.eval()
     model.config.use_cache = True
     model.generation_config.max_length = None
 
     @torch.inference_mode()
-    def infer(question, spatial=False):
-        choose_adapter(model, spatial)
-        messages = [dict(role="system", content=SYSTEM), dict(role="user", content=question)]
+    def infer(question, spatial=False, site=False):
+        choose_adapter(model, spatial, site)
+        messages = [dict(role="system", content=SITE_SYSTEM if site else SYSTEM), dict(role="user", content=question)]
         data = tokenizer(prompt(tokenizer, messages), return_tensors="pt", add_special_tokens=False).to(model.device)
         n = data["input_ids"].shape[1]
         if n > 400:
             raise ValueError
-        result = model.generate(**data, do_sample=False, max_new_tokens=112, pad_token_id=tokenizer.pad_token_id)
+        result = model.generate(**data, do_sample=False, max_new_tokens=4 if site else 112, pad_token_id=tokenizer.pad_token_id)
         answer = tokenizer.decode(result[0, n:], skip_special_tokens=True)
+        if site:
+            return parse_label(answer)
         check = validate_spatial if spatial else validate_result
         return check(question, json.loads(answer))
     return infer
@@ -136,7 +156,11 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def accept_origin(self):
-        if self.path not in {"/route-intent", "/spatial-intent", "/road-network", "/ktdb-info", "/ktdb-route", "/road-context"} or not allowed(self.headers.get("Host"), self.headers.get("Origin")):
+        origin = self.headers.get("Origin")
+        paths = {"/route-intent", "/spatial-intent", "/road-network", "/ktdb-info", "/ktdb-route", "/road-context"}
+        if origin == "http://127.0.0.1:5179":
+            paths.add("/site-intent")
+        if self.path not in paths or not allowed(self.headers.get("Host"), origin):
             self.send_error(403)
             return False
         return True
@@ -199,12 +223,17 @@ class Handler(BaseHTTPRequestHandler):
                 self.connection.settimeout(90)
                 return self.respond(200, archive)
             question = parse_body(body)
+            if self.path == "/site-intent":
+                validate_site(question)
         except (ValueError, RecursionError):
             return self.respond(400)
         if not BUSY.acquire(blocking=False):
             return self.respond(429)
         try:
-            pair = self.server.infer(question, spatial=True) if self.path == "/spatial-intent" else self.server.infer(question)
+            if self.path == "/site-intent":
+                pair = {"intent": parse_label(self.server.infer(question, site=True))}
+            else:
+                pair = self.server.infer(question, spatial=True) if self.path == "/spatial-intent" else self.server.infer(question)
         except (ValueError, RecursionError):
             return self.respond(422)
         except RuntimeError:

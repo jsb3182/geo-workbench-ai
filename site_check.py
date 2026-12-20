@@ -2,10 +2,9 @@
 from collections import Counter
 import json
 import sys
-from site_samples import LABELS, SYSTEM, parse_label, splits
+from site_samples import LABELS, TAG, SYSTEM, parse_label, splits
 from site_eval_cases import ORIGINAL, RECONSTRUCTED, NEW, cases
 
-TAG = 'v0.7.1'
 GROUPS = {'기존': ORIGINAL, '재구성': RECONSTRUCTED, '신규': NEW}
 
 
@@ -39,6 +38,7 @@ def evaluate():
     @torch.inference_mode()
     def infer(active):
         active.eval()
+        active.generation_config.max_length = None
         output = []
         for i in range(0, len(prompts), 8):
             x = tokenizer(prompts[i:i+8], padding=True, return_tensors='pt', add_special_tokens=False).to(active.device)
