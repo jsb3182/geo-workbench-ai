@@ -414,3 +414,23 @@ foreach ($version in 'v0.6.1', 'v0.6.2', 'v0.6.3') {
     & $py -B -X utf8 mobility_check.py --tag $version --safety
 }
 ~~~
+
+## 69단계 · 지형 질문의 의도 분류 v0.7.0
+
+2026년 12월 20일에 기존 모델을 보존하고 Qwen3 4B의 동일한 고정 리비전에서 새 어댑터를 학습했다. [질문 생성기](terrain_samples.py)는 지점 고도, 경사, 경로 단면, 누적 상승·하강과 거절 다섯 가지를 구별한다. 숫자, 좌표, 통계 원문, 사용자 대화나 브이월드 원본이 들어가지 않는다. 계산은 작업실의 [지형 분석기](https://github.com/jsb3182/geo-workbench-web/tree/main/src/features/terrain)가 담당한다. 공개 웹에 이 로컬 어댑터를 배포하지 않는다.
+
+- 각 유형에서 학습 문형 10개와 접두사 20개를 조합해 200건씩 총 1,000건을 만들었다. 미사용 문형 4개와 접두사 5개로 유형당 평가 20건을 만들었다. 예문은 실행 중 메모리에서 만들며 원본 파일이나 어댑터를 덮어쓰지 않는다.
+- 4비트 모델로 유효 배치 8, 1회 학습했다. 125단계, 57.34초, 손실 0.08705, 최대 GPU 메모리 6,367 MiB였다. 체크포인트와 어댑터의 가중치가 일치했다. 선택적 C++ 확장의 PyTorch 호환 경고가 있어 기본 연산으로 평가했다.
+- 도구명과 인자를 함께 비교한 100건은 기본 모델 0건, 학습본 100건이 일치했다. 기본 모델에 대한 점수는 지정한 JSON 형식까지 요구한 결과다. 학습 종료 뒤 직접 쓴 [별도 25문항](terrain_check.py)도 각 유형에서 5건씩 일치했다. 실제 대화 전체의 성공률을 추정하는 시험이 아니다. 출력으로 파일이나 외부 요청을 직접 실행하지 않는다.
+- 주소·도로망·필지·이동량 등 이전 어댑터 11개의 최종 가중치를 각 체크포인트와 대조했다. 로컬 이동량 v0.6.2의 전주 대조 51,414행, 주차별 변화·거절 25/25, 별도 질문 50/50, 안전성·일상어 55/60, 미래 표현 18/20을 다시 확인했다. 통계의 원래 수치와 개인 이동 경로는 모델에 넣지 않는다. 새 지형 모델과 기존 통계 모델은 별도로 유지한다.
+
+~~~powershell
+. .\scripts\init-data.ps1
+$py = '.\build\cuda\Scripts\python.exe'
+& $py -B -X utf8 -m unittest -q test_terrain test_training
+& $py -B -X utf8 train_lora.py --terrain --tag v0.7.0 --check
+# 새 환경에서 한 번만 실행한다. 이 버전이 이미 있으면 재학습하지 않는다.
+& $py -B -X utf8 train_lora.py --terrain --tag v0.7.0 --engine unsloth --epochs 1 --batch 4
+& $py -B -X utf8 eval_tool_calling.py --terrain --tag v0.7.0 --batch 16
+& $py -B -X utf8 terrain_check.py
+~~~
