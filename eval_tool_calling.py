@@ -85,7 +85,11 @@ def main():
     parser.add_argument("--ktdb", choices=["report", "national"], help="KTDB 통행거리 표 또는 표와 전국 도로망")
     parser.add_argument("--spatial", action="store_true", help="법정동 기반 조건별 필지 분석과 거절 예제 추가")
     parser.add_argument("--mobility", action="store_true", help="로컬 이동 통계 도구 선택만 별도 평가")
+    parser.add_argument("--terrain", action="store_true", help="지형 분석 합성 질문만 별도로 처리")
     args = parser.parse_args()
+    if args.terrain and any((args.mixed, args.challenge, args.suite, args.routes,
+                             args.road_pairs, args.ktdb, args.spatial, args.mobility)):
+        parser.error("--terrain은 다른 평가 자료와 함께 쓸 수 없습니다.")
     if args.mobility and any((args.mixed, args.challenge, args.suite, args.routes,
                                args.road_pairs, args.ktdb, args.spatial)):
         parser.error("--mobility는 다른 평가 자료와 함께 쓸 수 없습니다.")
@@ -94,7 +98,7 @@ def main():
     if args.suite and (args.challenge or not args.mixed):
         parser.error("--suite에는 --mixed를 함께 지정하고 --challenge는 빼세요.")
     adapter = model_output(args.tag) / "adapter"
-    _, rows = prepare(args.mixed and not args.challenge, mobility=args.mobility)
+    _, rows = prepare(args.mixed and not args.challenge, mobility=args.mobility, terrain=args.terrain)
     if args.challenge:
         from challenge import questions
         rows = questions()
