@@ -18,6 +18,12 @@ class SiteTest(unittest.TestCase):
             self.assertEqual(row['category'], parse_label(row['messages'][2]['content']))
             self.assertEqual([m['role'] for m in row['messages']], ['system', 'user', 'assistant'])
 
+    def test_chat_holdout(self):
+        from site_check import CHAT_ONLY, questions
+        self.assertEqual(len(questions()), 175)
+        self.assertEqual(set(CHAT_ONLY), set(LABELS))
+        self.assertEqual(len(cases(CHAT_ONLY)), 36)
+
     def test_output(self):
         for value in ('', 'C D', '알 수 없음', 'A\nB', 'AA', 'F, 삭제', 'H', 'B.', '{"tool":"A"}'):
             with self.assertRaises(ValueError):

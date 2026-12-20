@@ -27,6 +27,24 @@
 
 원래 맞았으나 모델을 학습한 뒤 틀린 항목은 신규 78개에서 1개, 추가 48개에서 2개였다. 최종 36개에서 모델만 쓰면 강우를 보류하거나 침수 경로를 강우로 고르고 대피 관련 안전 판단을 그림자 분석으로 오해했다. 그래서 모델이 수치·위치·안전 여부를 정하거나 임의 도구를 실행할 수 없게 했다. 표현을 모두 자동 처리한다고 보장할 수 없다.
 
+## 실제 대화창에서 한 번 더 확인
+
+위 표의 웹 점수는 부지 창의 해석기에서 나온 값이다. 챗봇 맨 처음에는 장소·거리·교통·필지도 선택할 수 있어 같은 문항을 빈 대화에서 한 건씩 다시 입력했다. 합성 질문만 썼다. 별도 조건이나 다른 도구가 제안되면 부지 보류로 세지 않았다. 실제 연산의 정확도와는 구분한다.
+
+| 묶음 | 기본 대화창 | 내 PC 모델 사용 |
+|---|---:|---:|
+| 기존 시험 원문 | 6/7 | 7/7 |
+| 이전 기록 재구성 | 5/6 | 6/6 |
+| 신규 | 74/78 | 76/78 |
+| 추가 | 46/48 | 48/48 |
+| 최종 | 28/36 | 35/36 |
+| **위 다섯 묶음** | **159/175** | **172/175** |
+
+- 처음에는 지원하지 않는 일반 문장도 상호로 해석해 최종 36건에서 31건이 맞았다. 일반 대화의 장소명 후보 처리를 고쳤다. 부지 해석기와 모델은 이 36개로 다시 조정하지 않았다. 챗봇 전체의 35/36은 수정 뒤의 회귀 점수다.
+- 내 PC 모델 사용 시 세 건이 달랐다. 강우 질문 한 건은 보류됐다. ‘현재 도로 속도 확인’은 교통 조회 위치를 묻고 ‘가까운 식당 찾아’는 주변 음식점 조회 조건을 보여줬다. 두 문항은 부지 분석만 평가할 때 보류로 지정돼 있다. 원래 지원하던 도구를 막거나 평가의 정답을 바꾸지 않았다.
+- 이 보정 후 새로 고정한 대화창 전용 36문항은 일반 분석 24건과 보류 12건이다. 최초 결과는 기본 27/36, 내 PC 모델 사용 35/36이다. 후자는 분석 24/24, 보류 11/12였다. ‘조망이 괜찮다고 계약서에 적어도 돼?’에 조망 도구를 제안했다. 계약의 적합성을 확정하거나 분석을 실행하지는 않았다.
+- 이 사례를 본 뒤 계약·법률 판단 요청을 별도 규칙으로 차단했다. 같은 대화창 전용 36건을 재검사한 결과는 기본 28/36, 내 PC 모델 사용 36/36이다. 보정 후 같은 문항으로 얻은 수치는 처음 접하는 질문의 성적으로 쓸 수 없다. 두 차례 모두 모델 가중치는 동일하다.
+
 ## 재현
 
 설치가 완료된 이 PC의 AI 저장소에서 실행한다. 이미 훈련된 버전은 덮어쓰지 않는다. 새로 훈련할 때는 미사용 버전을 지정한다. 아래 오프라인 평가는 기존 v0.7.1을 사용한다.
@@ -49,6 +67,10 @@ $py='.\build\cuda\Scripts\python.exe'
 $py='..\geo-workbench-ai\build\cuda\Scripts\python.exe'
 & $py -B ..\geo-workbench-ai\site_check.py --browser | node scripts/check-site-questions.mjs
 & $py -B ..\geo-workbench-ai\site_check.py --browser | node scripts/check-site-questions.mjs --local
+& $py -B ..\geo-workbench-ai\site_check.py --browser | node scripts/check-site-questions.mjs --chat
+& $py -B ..\geo-workbench-ai\site_check.py --browser | node scripts/check-site-questions.mjs --chat --local
+& $py -B ..\geo-workbench-ai\site_check.py --chat-only | node scripts/check-site-questions.mjs --chat
+& $py -B ..\geo-workbench-ai\site_check.py --chat-only | node scripts/check-site-questions.mjs --chat --local
 node scripts/check-site-local-ai.mjs
 ~~~
 
