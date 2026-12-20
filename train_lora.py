@@ -22,7 +22,7 @@ def model_output(tag):
 
 
 def prepare(mixed=False, diverse=False, routes=False, *, mobility=False, weekly=False,
-            boundaries=False, conversation=False, terrain=False):
+            boundaries=False, conversation=False, terrain=False, site=False):
     if (Path(os.environ.get("HF_HOME", "")).resolve() != ROOT / "cache"
             or OUTPUTS.resolve() != OUTPUTS or not OUTPUTS.is_dir()):
         raise SystemExit("같은 세션에서 scripts/init-data.ps1을 실행하세요.")
@@ -33,6 +33,11 @@ def prepare(mixed=False, diverse=False, routes=False, *, mobility=False, weekly=
                       HF_HUB_DISABLE_TELEMETRY="1", UNSLOTH_DISABLE_STATISTICS="1",
                       HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1", WANDB_DISABLED="true",
                       TOKENIZERS_PARALLELISM="false", HF_HUB_DISABLE_PROGRESS_BARS="1")
+    if site:
+        if any((mixed, diverse, routes, mobility, weekly, boundaries, conversation, terrain)):
+            raise ValueError("부지 의도 학습은 독립적으로 수행합니다.")
+        from site_samples import materialize
+        return materialize()
     if terrain:
         if any((mixed, diverse, routes, mobility, weekly, boundaries, conversation)):
             raise ValueError("지형 학습은 다른 자료와 섞지 않습니다.")
@@ -118,7 +123,11 @@ def main():
     parser.add_argument("--boundaries", action="store_true", help="실측 통계 조회와 예측·조작 등 거절 문항 추가")
     parser.add_argument("--conversation", action="store_true", help="완곡한 거절 요청 및 일상 말투의 지표 조회 문형 추가")
     parser.add_argument("--terrain", action="store_true", help="지형 분석 합성 질문만 별도로 처리")
+    parser.add_argument("--site", action="store_true", help="77단계 부지 의도와 판단 보류 분류만 학습")
     args = parser.parse_args()
+    if args.site and any((args.mixed, args.diverse, args.routes, args.road_pairs, args.ktdb,
+                          args.spatial, args.mobility, args.weekly, args.boundaries, args.conversation, args.terrain)):
+        parser.error("--site는 다른 학습 자료와 함께 쓸 수 없습니다.")
     if args.terrain and any((args.mixed, args.diverse, args.routes, args.road_pairs, args.ktdb,
                              args.spatial, args.mobility, args.weekly, args.boundaries, args.conversation)):
         parser.error("--terrain은 다른 학습 자료와 함께 쓸 수 없습니다.")
@@ -134,7 +143,7 @@ def main():
         parser.error("KTDB 전용 학습·평가와 타 도로 표본을 섞지 마세요.")
     output = model_output(args.tag)
     train, test = prepare(args.mixed, args.diverse, args.routes, mobility=args.mobility,
-                          weekly=args.weekly, boundaries=args.boundaries, conversation=args.conversation, terrain=args.terrain)
+                          weekly=args.weekly, boundaries=args.boundaries, conversation=args.conversation, terrain=args.terrain, site=args.site)
     if args.road_pairs:
         from road_pairs import load_pairs
         fit, held = load_pairs(args.road_pairs)
@@ -160,7 +169,7 @@ def main():
         return
     if output.exists():
         raise SystemExit("기존 체크포인트 보호를 위해 새 버전을 지정하세요.")
-    if args.mobility or args.terrain:
+    if args.mobility or args.terrain or args.site:
         from shutil import disk_usage
         if disk_usage(OUTPUTS).free < 2**30:
             raise SystemExit("학습 전 E 드라이브에 여유 공간 1GiB 이상이 필요합니다.")
