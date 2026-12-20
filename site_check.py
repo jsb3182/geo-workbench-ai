@@ -2,15 +2,21 @@
 from collections import Counter
 import json
 import sys
-from site_samples import LABELS, TAG, SYSTEM, parse_label, splits
+from site_samples import LABELS, TAG, SYSTEM, canonical, parse_label, splits
+from site_holdout import FRESH, FINAL
 from site_eval_cases import ORIGINAL, RECONSTRUCTED, NEW, cases
 
-GROUPS = {'기존': ORIGINAL, '재구성': RECONSTRUCTED, '신규': NEW}
+GROUPS = {'기존': ORIGINAL, '재구성': RECONSTRUCTED, '신규': NEW, '추가': FRESH, '최종': FINAL}
 
 
 def questions():
-    splits()
-    return [(name, q, expected) for name, group in GROUPS.items() for q, expected in cases(group)]
+    training, _ = splits()
+    rows = [(name, q, expected) for name, group in GROUPS.items() for q, expected in cases(group)]
+    keys = [canonical(r['messages'][1]['content']) for r in training]
+    keys.extend(canonical(q) for _, q, _ in rows)
+    if len(keys) != len(set(keys)):
+        raise ValueError("학습·평가·추가 문항의 중복 확인")
+    return rows
 
 
 def report(name, results):
