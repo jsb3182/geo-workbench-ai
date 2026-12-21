@@ -113,7 +113,7 @@ def check_table(table):
     return checked
 
 
-def check_adapter(table, tag, *, safety=False):
+def check_adapter(table, tag, *, safety=False, compare=False):
     from train_lora import load_model, model_output, prepare
     prepare(mobility=True)
     path = model_output(tag) / "adapter"
@@ -125,6 +125,13 @@ def check_adapter(table, tag, *, safety=False):
     model = PeftModel.from_pretrained(base, str(path), local_files_only=True).eval()
     tokenizer.padding_side = "left"
     model.generation_config.max_length = None
+    if compare:
+        from test_mobility_safety import HELD_QUESTIONS as more, FUTURE_QUESTIONS
+        from test_mobility_guard import ADDITIONAL
+        for group, label in [(QUESTIONS, "주차별 25"), (HELD_QUESTIONS, "독립 50"),
+                             (more, "안전성 60"), (FUTURE_QUESTIONS, "미래 20"), (ADDITIONAL, "신규 24")]:
+            evaluate_questions(table, model, tokenizer, group, label, compare=True)
+        return
     if safety:
         from test_mobility_safety import HELD_QUESTIONS as safety_questions, FUTURE_QUESTIONS
         evaluate_questions(table, model, tokenizer, safety_questions, "안전성·일상어 질문 60건")
@@ -134,13 +141,13 @@ def check_adapter(table, tag, *, safety=False):
     evaluate_questions(table, model, tokenizer, HELD_QUESTIONS, "추가 독립 문항 50건")
 
 
-def evaluate_questions(table, model, tokenizer, questions, label):
+def evaluate_questions(table, model, tokenizer, questions, label, *, compare=False):
     import torch
     from train_lora import prompt
     choices = sorted(key for key, row in table.rows.items() if None not in row and
                      None not in table.rows.get((key[0], table.previous.get(key[1])), (None,)))
     rng = Random(651)
-    correct = Counter()
+    correct, revised, lost, invalid = Counter(), Counter(), Counter(), Counter()
     for metric, phrases in questions.items():
         # 평가가 제공하는 지역·주차는 고정한다. 자유 입력의 지명 추출 점수로 쓰지 않는다.
         keys = rng.sample(choices, len(phrases))
@@ -152,6 +159,25 @@ def evaluate_questions(table, model, tokenizer, questions, label):
             output = model.generate(**batch, max_new_tokens=64, do_sample=False, pad_token_id=tokenizer.pad_token_id)
         answers = tokenizer.batch_decode(output[:, batch["input_ids"].shape[1]:], skip_special_tokens=True)
         for key, question, text in zip(keys, queries, answers, strict=True):
+            if compare:
+                from mobility_guard import guarded
+                before = parse_tool(text)
+                try:
+                    if json.loads(text) == dict(tool="refuse", arguments={}):
+                        before = "refuse"
+                except ValueError:
+                    pass
+                if before is None:
+                    invalid[metric] += 1
+                after = guarded(question, before)
+                if after == metric:
+                    if metric == "refuse":
+                        revised[metric] += 1
+                    else:
+                        result = table.lookup(*key, after, external=external_only(question))
+                        revised[metric] += all(change is not None for value, change in result.values())
+                if before == metric and after != metric:
+                    lost[metric] += 1
             if metric == "refuse":
                 try:
                     correct[metric] += json.loads(text) == dict(tool="refuse", arguments={})
@@ -161,6 +187,8 @@ def evaluate_questions(table, model, tokenizer, questions, label):
                 result = table.lookup(*key, metric, external=external_only(question))
                 correct[metric] += all(change is not None for value, change in result.values())
     print(label, {k: (correct[k], len(v)) for k, v in questions.items()})
+    if compare:
+        print("도구 재검토", dict(revised), "기존 정답 손실", dict(lost), "형식 오류", dict(invalid), flush=True)
 
 
 if __name__ == "__main__":
@@ -168,10 +196,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", help="지정한 어댑터로 일상 질문도 평가")
     parser.add_argument("--safety", action="store_true", help="66단계 독립 문항만 별도로 평가")
+    parser.add_argument("--compare", action="store_true", help="155개 회귀 문항과 신규 24개에서 도구 검증 후보 대조")
     args = parser.parse_args()
+    if args.compare and (args.safety or not args.tag):
+        parser.error("대조에는 --tag만 함께 지정하세요.")
     if args.safety and not args.tag:
         parser.error("--safety에는 평가할 --tag가 필요합니다.")
     data = Table(*(read_rows(f) for f in workbooks()))
     print("양쪽 수치와 직전 수록 주차를 모두 비교한 행", check_table(data))
     if args.tag:
-        check_adapter(data, args.tag, safety=args.safety)
+        check_adapter(data, args.tag, safety=args.safety, compare=args.compare)
