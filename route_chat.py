@@ -5,7 +5,7 @@ import json
 from traffic import context
 import os
 import re
-import unicodedata
+from inference_request import parse_body, read_payload, validate_site
 from site_samples import SYSTEM as SITE_SYSTEM, TAG as SITE_TAG, parse_label
 from threading import Lock
 
@@ -25,25 +25,6 @@ BUSY = Lock()
 def allowed(host, origin):
     return host == f"{HOST}:{PORT}" and origin in ORIGINS
 
-
-def parse_body(body):
-    data = json.loads(body)
-    if not isinstance(data, dict) or set(data) != {"question"}:
-        raise ValueError
-    question = data["question"]
-    if not isinstance(question, str) or not 1 <= len(question.strip()) <= 160:
-        raise ValueError
-    if re.search(r"[<>\x00-\x1f]|\d+\.\d+", question.replace("->", "")):
-        raise ValueError
-    return question.strip()
-
-
-def validate_site(question):
-    # 부지 모델에는 도구 선택에 필요한 문장만 보낸다. 수치·위치·인증 정보는 제외한다.
-    q = re.sub(r'[\s\u200b-\u200f\ufeff]', '', unicodedata.normalize('NFKC', question))
-    if not 3 <= len(q) <= 150 or len(question) > 150 or re.search(
-            r'[^가-힣a-zA-Z.!?,~…]|[a-zA-Z]{4}|전화|비번|연락처|인증|비밀|주소|좌표|위도|경도|이메일|전송|공유|추적', q):
-        raise ValueError
 
 
 def validate_result(question, result):
@@ -160,7 +141,9 @@ class Handler(BaseHTTPRequestHandler):
         paths = {"/route-intent", "/spatial-intent", "/road-network", "/ktdb-info", "/ktdb-route", "/road-context"}
         if origin == "http://127.0.0.1:5179":
             paths.add("/site-intent")
-        if self.path not in paths or not allowed(self.headers.get("Host"), origin):
+        if (self.path not in paths or len(self.headers.get_all("Host", [])) != 1
+                or len(self.headers.get_all("Origin", [])) != 1
+                or not allowed(self.headers.get("Host"), origin)):
             self.send_error(403)
             return False
         return True
@@ -190,16 +173,22 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.accept_origin():
             return
-        if self.headers.get_content_type() != "application/json" or "Transfer-Encoding" in self.headers:
+        if (len(self.headers.get_all("Content-Type", [])) != 1
+                or self.headers.get_content_type() != "application/json" or "Transfer-Encoding" in self.headers):
             return self.respond(415)
         try:
-            size = int(self.headers.get("Content-Length", "0"))
+            lengths = self.headers.get_all("Content-Length", [])
+            if len(lengths) > 1 or lengths and not re.fullmatch(r"[0-9]+", lengths[0]):
+                return self.respond(400)
+            size = int(lengths[0]) if lengths else 0
             if not 0 < size <= 2048:
                 return self.respond(413)
             body = self.rfile.read(size)
+            if len(body) != size:
+                return self.respond(400)
             if self.path == "/road-context":
                 try:
-                    result = context(json.loads(body))
+                    result = context(read_payload(body))
                 except BlockingIOError:
                     return self.respond(429)
                 except (OSError, csv.Error):
