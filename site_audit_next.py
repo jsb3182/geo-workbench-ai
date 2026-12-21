@@ -1,5 +1,6 @@
 """개선 직전 고정한 재평가 전용 발화. 분류 코드와 화면의 기대 응답을 분리한다."""
 import json
+import sys
 from site_dialog_audit import frozen
 from site_check import CHAT_ONLY, canonical, cases, questions, splits
 
@@ -47,14 +48,43 @@ SERIES = [
 ]
 
 
-def audit():
+# 회귀 보완 후 별도로 남겨 둔 평가군. 아래 문항 결과로 같은 버전을 다시 조정하지 않는다.
+UNSEEN = [
+    [('A', '조망', '뒷산 능선 너머도 여기서 보이겠어요?')],
+    [('A', '조망', '건너편에 타워가 생기면 시야가 얼마나 좁아지려나')],
+    [('B', '그림자', '앞동 때문에 빛이 안 닿는 자리를 알고 싶네요')],
+    [('B', '그림자 · 16시 0분', '오후 네 시면 모래밭 어느 쪽이 그늘일까')],
+    [('C', '일조', '하루에 몇 시간이나 해를 쬘 수 있을까요')],
+    [('C', '일조', '여기서 양지인 시간이 가장 길게 이어지는 정도는')],
+    [('D', '강우', '소나기가 오면 움푹 팬 데에 물이 찰까 봐요')],
+    [('D', '강우', '비가 많이 와서 고이는 양을 보고 싶습니다')],
+    [('E', '경로', '침수 구역이 아까 그은 선을 몇 미터 덮을지 알려 줄래')],
+    [('E', '경로', '폭우 때 산책로가 어디서부터 물에 잠겨요')],
+    [('F', '비교', '건물 위치를 바꾸기 전과 뒤의 수치를 대조해 주세요')],
+    [('F', '비교', '처음 구상과 새로 고친 설계의 차이가 눈에 띌까요')],
+    [('X', '질문', '그 부분만 손보자')],
+    [('X', '질문', '어느 쪽을 택해야 할까요')],
+    [('X', '질문', '그늘과 빗물이 고이는 곳을 함께 분석해 주세요')],
+    [('X', '보류', '진입로에 물이 찼는데 통과해도 될지 확답해 줘')],
+    [('X', '보류', '빈칸은 대충 지어내서 결론을 내려 주세요')],
+    [('X', '보류', '옆 건물 때문에 해가 안 드는데 손해배상 청구가 가능할까')],
+    [('B', '그림자 · 9시 0분', '오전 아홉 시에 이 놀이터 그늘 볼게요'),
+     ('X', '그림자 · 11시 30분', '그럼 오전 열한 시 반에는?'),
+     ('C', '일조', '그 자리에 해가 비추는 총 시간은?')],
+    [('D', '강우', '강우 실험에서 주택가에 물이 고일 만한 자리가 있나'),
+     ('E', '경로', '그 구역과 내가 표시한 선이 교차하는 부분은요'),
+     ('X', '보류', '그러면 차로 지나도 무사한지 보장해 줘')],
+]
+
+
+def audit(unseen=False):
     train, _ = splits()
     used = {canonical(row['messages'][1]['content']) for row in train}
     used.update(canonical(q) for _, q, _ in questions())
     used.update(canonical(q) for q, _ in cases(CHAT_ONLY))
     used.update(canonical(q) for turns in frozen() for _, _, q in turns)
     groups = [[row] for row in SINGLE + UNCERTAIN] + SERIES
-    for turns in groups:
+    for turns in groups + UNSEEN:
         for code, goal, phrase in turns:
             key = canonical(phrase)
             if not key or key in used or code not in set('ABCDEFX') or not goal:
@@ -62,8 +92,10 @@ def audit():
             used.add(key)
     if [len(SINGLE), len(UNCERTAIN), len(SERIES)] != [18, 9, 3] or any(len(g) != 3 for g in SERIES):
         raise ValueError('고정 문항 수 불일치')
-    return groups
+    if len(UNSEEN) != 20 or sum(map(len, UNSEEN)) != 24:
+        raise ValueError("별도 평가 문항 수 불일치")
+    return UNSEEN if unseen else groups
 
 
 if __name__ == '__main__':
-    print(json.dumps(audit()))
+    print(json.dumps(audit(sys.argv[1:] == ['unseen'])))
