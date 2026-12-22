@@ -8,6 +8,7 @@ from generate import ROOT
 from site_eval_cases import NEW, ORIGINAL, RECONSTRUCTED, cases
 
 TAG = 'v0.7.1'
+EXTENDED_TAG = 'v0.7.2'
 LABELS = dict(A='조망', B='그림자', C='일조', D='강우', E='경로', F='비교', X='보류')
 SYSTEM = ("한국어 부지 질문에 답하지 말고 도구 코드 한 글자만 출력. "
           "A 경치·전망·시선의 차폐, B 특정 시각에 빛이 가려지는 위치·음영, "
@@ -83,12 +84,16 @@ def splits():
     return training, evaluation
 
 
-def materialize():
-    folder = ROOT / 'datasets' / 'site-77-v1'
+def materialize(*, extended=False):
+    folder = ROOT / 'datasets' / ('site-77-v2' if extended else 'site-77-v1')
     if folder.resolve() != folder:
         raise ValueError("자료 경로를 확인하세요.")
     folder.mkdir(exist_ok=True)
-    train, test = splits()
+    if extended:
+        from site_enriched import expanded
+        train, test = expanded()
+    else:
+        train, test = splits()
     for name, records in [('train', train), ('eval', test)]:
         path = folder / (name + '.jsonl')
         data = ''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in records).encode()
