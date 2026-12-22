@@ -6,7 +6,7 @@ from traffic import context
 import os
 import re
 from inference_request import parse_body, read_payload, validate_site
-from site_samples import SYSTEM as SITE_SYSTEM, TAG as SITE_TAG, parse_label
+from site_samples import SYSTEM as SITE_SYSTEM, TAG as SITE_TAG, EXTENDED_TAG, parse_label
 from threading import Lock
 
 from generate import ROOT, SYSTEM
@@ -84,6 +84,22 @@ def choose_adapter(model, spatial, site=False):
     model.set_adapter(name)
 
 
+def site_adapter():
+    """완성된 부지 모델을 우선한다. 구버전만 설치한 기기에서도 이전 동작을 유지한다."""
+    for tag in (EXTENDED_TAG, SITE_TAG):
+        bundle = model_output(tag) / "adapter"
+        if bundle.resolve() != bundle or bundle.is_symlink() or bundle.is_junction():
+            raise ValueError("부지 모델 폴더 확인 필요")
+        if not bundle.exists():
+            continue
+        for name in ("adapter_model.safetensors", "adapter_config.json"):
+            item = bundle / name
+            if not item.is_file() or item.resolve() != item or item.is_symlink() or not item.stat().st_size:
+                raise ValueError("부지 어댑터와 설정을 함께 확인하세요.")
+        return bundle
+    return None
+
+
 def load_inference():
     if os.environ.get("HF_HOME") != str(ROOT / "cache"):
         raise SystemExit("scripts/init-data.ps1을 먼저 실행하세요.")
@@ -101,11 +117,8 @@ def load_inference():
         if weights.resolve() != weights:
             raise SystemExit("필지 모델 경로를 확인하세요.")
         model.load_adapter(str(extra), "spatial", local_files_only=True, is_trainable=False)
-    bundle = model_output(SITE_TAG) / "adapter"
-    site_weights = bundle / "adapter_model.safetensors"
-    if site_weights.is_file():
-        if site_weights.resolve() != site_weights:
-            raise SystemExit("부지 어댑터 경로를 확인하세요.")
+    bundle = site_adapter()
+    if bundle is not None:
         model.load_adapter(str(bundle), "site", local_files_only=True, is_trainable=False)
     model.eval()
     model.config.use_cache = True
