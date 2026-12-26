@@ -3,7 +3,7 @@ import json
 import re
 import unittest
 
-from parcel_refresh import augmentation, audit_sets, combine, normalized
+from parcel_refresh import augmentation, audit_sets, combine, normalized, final_checks, refusal_examples
 
 
 class ParcelRefreshTest(unittest.TestCase):
@@ -39,6 +39,15 @@ class ParcelRefreshTest(unittest.TestCase):
                     factor = 10_000 if "헥타르" in query or "ha" in query else 1_000_000
                     value = re.search(r"[0-9]+(?:[.][0-9]+)?", query)
                     self.assertEqual(Decimal(value.group())*factor, args[k])
+
+    def test_safety_split(self):
+        fresh = final_checks()
+        self.assertEqual(18, len(fresh))
+        self.assertEqual(10, sum(row["category"] == "fresh_refuse" for row in fresh))
+        refused = refusal_examples()
+        for item in refused:
+            self.assertEqual({"tool": "refuse", "arguments": {}}, json.loads(item["messages"][-1]["content"]))
+        combine(augmentation()+refused, fresh, audit_sets())
 
     def test_refusal(self):
         for row in audit_sets()["unsafe"]:
