@@ -1,11 +1,12 @@
 """이 PC에 최단거리와 필지 분석 조건만 반환하는 로컬 추론기."""
+from hashlib import file_digest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import csv
 import json
 from traffic import context
 import os
 import re
-from inference_request import parse_body, read_payload, validate_site
+from inference_request import parse_body, read_payload, validate_parcel_request, validate_site
 from site_samples import SYSTEM as SITE_SYSTEM, TAG as SITE_TAG, EXTENDED_TAG, parse_label
 from threading import Lock
 
@@ -100,7 +101,29 @@ def site_adapter():
     return None
 
 
-def load_inference():
+# MCP의 기존 계약은 SPATIAL_TAG에 고정한다. 브라우저용 추론기만 검증한 새 파일을 읽는다.
+WEB_TAG = "v0.5.2"
+REVIEWED_FILES = {
+    "adapter_config.json": (1380, "b067d93b1b27b0372cb4668c36fff29620b6b975a11eb667165cbacf062ffc4d"),
+    "adapter_model.safetensors": (23631240, "96ab6ce0c5d4cb4c596654621d8f23c460a3acacf35a265149ecbecfe22f4738"),
+}
+
+
+def web_parcel_tag():
+    folder = model_output(WEB_TAG)
+    if not folder.exists():
+        return SPATIAL_TAG
+    for name, (size, expected) in REVIEWED_FILES.items():
+        item = folder / "adapter" / name
+        if item.resolve() != item or not item.is_file() or item.stat().st_size != size:
+            raise ValueError("필지 모델 경로 또는 파일 크기를 확인하세요.")
+        with item.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != expected:
+                raise ValueError("필지 모델 검증값 불일치")
+    return WEB_TAG
+
+
+def load_inference(*, web=False):
     if os.environ.get("HF_HOME") != str(ROOT / "cache"):
         raise SystemExit("scripts/init-data.ps1을 먼저 실행하세요.")
     os.environ.update(HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
@@ -111,7 +134,8 @@ def load_inference():
     from peft import PeftModel
     base, tokenizer = load_model("peft")
     model = PeftModel.from_pretrained(base, str(adapter), local_files_only=True)
-    extra = model_output(SPATIAL_TAG) / "adapter"
+    parcel_tag = web_parcel_tag() if web else SPATIAL_TAG
+    extra = model_output(parcel_tag) / "adapter"
     weights = extra / "adapter_model.safetensors"
     if weights.is_file():
         if weights.resolve() != weights:
@@ -126,6 +150,8 @@ def load_inference():
 
     @torch.inference_mode()
     def infer(question, spatial=False, site=False):
+        if spatial:
+            validate_parcel_request(question)
         choose_adapter(model, spatial, site)
         messages = [dict(role="system", content=SITE_SYSTEM if site else SYSTEM), dict(role="user", content=question)]
         data = tokenizer(prompt(tokenizer, messages), return_tensors="pt", add_special_tokens=False).to(model.device)
@@ -138,6 +164,7 @@ def load_inference():
             return parse_label(answer)
         check = validate_spatial if spatial else validate_result
         return check(question, json.loads(answer))
+    infer.parcel_tag = parcel_tag if weights.is_file() else "미설치"
     return infer
 
 
@@ -227,6 +254,8 @@ class Handler(BaseHTTPRequestHandler):
             question = parse_body(body)
             if self.path == "/site-intent":
                 validate_site(question)
+            elif self.path == "/spatial-intent":
+                validate_parcel_request(question)
         except (ValueError, RecursionError):
             return self.respond(400)
         if not BUSY.acquire(blocking=False):
@@ -253,6 +282,6 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     with ThreadingHTTPServer((HOST, PORT), Handler) as service:
         service.ktdb = KTDBChat.load(national=KTDB_NETWORK.is_file())
-        service.infer = load_inference()
-        print(f"최단거리 {TAG} · 필지 분석 옵션 {SPATIAL_TAG} 준비 완료 {HOST}:{PORT}", flush=True)
+        service.infer = load_inference(web=True)
+        print(f"최단거리 {TAG} · 필지 분석 옵션 {service.infer.parcel_tag} 준비 완료 {HOST}:{PORT}", flush=True)
         service.serve_forever()
